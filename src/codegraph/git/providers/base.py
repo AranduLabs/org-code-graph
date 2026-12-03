@@ -26,6 +26,8 @@ class RepoInfo:
     topics: list[str] = field(default_factory=list)
     languages: list[dict] = field(default_factory=list)  # [{name, percentage 0-100, bytes?}]
     org: OrgInfo | None = None
+    archived: bool = False
+    fork: bool = False
     token: str | None = field(default=None, repr=False)
 
 

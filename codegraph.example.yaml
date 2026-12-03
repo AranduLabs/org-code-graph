@@ -1,0 +1,37 @@
+# CodeGraph configuration
+database:
+  # Directory store (lets read-only CLI commands run while `serve`/`watch` hold the writer).
+  # A single-file `.rl` path also works but is exclusive to one process.
+  path: .codegraph/graph
+cache_dir: .codegraph          # bare mirrors live in <cache_dir>/repos
+
+embeddings:
+  backend: fastembed           # fastembed (BAAI/bge-small-en-v1.5, 384 dims) | hash (offline demo)
+  model: BAAI/bge-small-en-v1.5
+
+sync:
+  interval_minutes: 15         # used by `watch` and `serve --sync-interval`
+  max_file_kb: 512             # skip larger files
+  prune_missing_repos: false   # drop repos no longer returned by the sources
+
+# ctags_path: /opt/homebrew/bin/ctags   # Universal Ctags (auto-detected)
+
+sources:
+  - provider: github
+    org: my-org                # or `user: someone`
+    token_env: GITHUB_TOKEN
+    include: []                # optional globs, e.g. ["api-*"]
+    exclude: []
+    include_archived: false
+    include_forks: false
+
+  # - provider: gitlab
+  #   group: my-group           # subgroups included
+  #   base_url: https://gitlab.com
+  #   token_env: GITLAB_TOKEN
+
+  # - provider: github
+  #   repos: [octocat/Hello-World]
+
+  # - provider: local           # any git URL or local path, no provider API
+  #   repos: [../some-repo]
