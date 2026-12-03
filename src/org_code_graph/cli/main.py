@@ -187,7 +187,8 @@ def _render_hits(hits: list[dict], overlap: bool = False) -> None:
             tag = "[green]default[/green]" if loc["is_default"] else "[magenta]branch[/magenta]"
             status = f" [yellow]{loc['status']}[/yellow]" if overlap and loc.get("status") else ""
             who = f" · {loc['author']} · {str(loc.get('updated_at') or '')[:10]}" if not loc["is_default"] else ""
-            console.print(f"        {tag} {loc['branch']}:{loc['path']}:{h['start_line']}{status}[dim]{who}[/dim]")
+            line = loc.get("start_line", h["start_line"])
+            console.print(f"        {tag} {loc['branch']}:{loc['path']}:{line}{status}[dim]{who}[/dim]")
         if len(locs) > 4:
             console.print(f"        [dim]… {len(locs) - 4} more branches[/dim]")
 
@@ -234,6 +235,46 @@ def overlap(query: str, config: Optional[Path] = ConfigOpt, db: Optional[str] = 
     if hits:
         console.print(f"[bold yellow]⚠ possible overlap with work on {len(hits)} symbol(s):[/bold yellow]")
     _render_hits(hits, overlap=True)
+
+
+@app.command(epilog="Examples: org-code-graph show '<id from search --json>'  ·  "
+                    "org-code-graph show --repo pallets/flask --path src/flask/app.py --name Flask.route")
+def show(symbol_id: Optional[str] = typer.Argument(None, help="Symbol id (the `id` of search/overlap results)"),
+         config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+         repo: Optional[str] = typer.Option(None, help="Repository (with --path and --name instead of an id)"),
+         path: Optional[str] = typer.Option(None, help="File path inside the repository"),
+         name: Optional[str] = typer.Option(None, help="Symbol name, qualified (Class.method) or plain"),
+         branch: Optional[str] = typer.Option(None, help="Branch for --repo/--path/--name (default branch first)"),
+         context: int = typer.Option(0, "--context", "-C", help="Extra lines before and after"),
+         max_lines: int = typer.Option(200, help="Cap on printed lines"),
+         as_json: bool = typer.Option(False, "--json")) -> None:
+    """Print the source of one symbol, read from the local git mirror (no checkout)."""
+    from rich.syntax import Syntax
+
+    if not symbol_id and not (repo and path and name):
+        err.print("[red]pass a symbol id, or --repo, --path and --name[/red]")
+        raise typer.Exit(2)
+    with _open(_cfg(config, db)) as a:
+        out = a.symbol_source(symbol_id, repo=repo, path=path, name=name, branch=branch, context=context,
+                              max_lines=max_lines)
+    if as_json:
+        print(json.dumps(out, default=str, indent=1))
+        if "error" in out:
+            raise typer.Exit(1)
+        return
+    if "error" in out:
+        err.print(f"[red]{out['error']}[/red]")
+        raise typer.Exit(1)
+    console.print(f"[bold]{out['qualified_name']}[/bold]{out.get('signature') or ''}  "
+                  f"[dim]{out['kind']} · {out.get('language') or ''}[/dim]")
+    console.print(f"[cyan]{out['repo']}[/cyan] {out['path']}:{out['lines']}  "
+                  f"[dim]branches: {', '.join(out['branches'])}"
+                  + (f" · also in {', '.join(out['also_in'])}" if out.get("also_in") else "") + "[/dim]")
+    first = int(out["lines"].split("-")[0])
+    console.print(Syntax(out["source"], Syntax.guess_lexer(out["path"], out["source"]), line_numbers=True,
+                         start_line=first, word_wrap=False))
+    if out.get("truncated"):
+        err.print(f"[yellow]{out['truncated']}[/yellow]")
 
 
 @app.command()

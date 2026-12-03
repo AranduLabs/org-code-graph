@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from org_code_graph.config import Config, SourceConfig
 from org_code_graph.db import queries
 from org_code_graph.db.client import GraphDB, open_db
 from org_code_graph.db.schema import ensure_schema
+from org_code_graph.git import mirror
 from org_code_graph.git.providers.base import RepoInfo
 from org_code_graph.parsing.embeddings import Embedder, FastEmbedder, HashEmbedder
 from org_code_graph.sync.engine import SyncEngine, SyncReport
@@ -88,6 +90,78 @@ class App:
         ignore = self.cfg.overlap_ignore_branches if ignore_branches is None else ignore_branches
         return queries.check_branch_overlap(self.db, vec, top_k=top_k, repo=repo, language=language,
                                             topic=topic, min_score=min_score, ignore_branches=ignore)
+
+    def mirror_path(self, provider: str, full_name: str) -> Path:
+        """Bare mirror of a repository (same layout as ``SyncEngine.mirror_path``)."""
+        return Path(self.cfg.cache_dir) / "repos" / provider / f"{full_name}.git"
+
+    def symbol_source(self, symbol_id: str | None = None, repo: str | None = None, path: str | None = None,
+                      name: str | None = None, branch: str | None = None, context: int = 0,
+                      max_lines: int = 200) -> dict[str, Any]:
+        """Source lines of one symbol, read from the local bare mirror (``git cat-file``, no checkout).
+
+        Look up by ``symbol_id`` (as returned by search/overlap) or by ``repo`` + ``path`` + ``name``
+        (qualified name such as ``Flask.route``; optional ``branch``). Returns ``{"error": ...}`` on failure.
+        """
+        if not symbol_id:
+            if not (repo and path and name):
+                return {"error": "pass a symbol id, or repo + path + name"}
+            symbol_id = queries.find_symbol_id(self.db, repo, path, name, branch=branch)
+            if symbol_id is None:
+                where = f"{repo}:{path}" + (f" on branch {branch}" if branch else "")
+                return {"error": f"no symbol named {name!r} in {where}"}
+        rows = queries.symbol_locations(self.db, symbol_id)
+        if not rows:
+            return {"error": f"symbol not found: {symbol_id} (ids change when the file changes: search again)"}
+        sym, context = rows[0], max(context, 0)
+        located = [r for r in rows if r["repo"]]
+        if repo:  # prefer the requested repository's mirror
+            located.sort(key=lambda r: repo not in (r["repo_id"], r["repo"], r["repo"].split("/")[-1]))
+        content, src, tried = None, None, []
+        for r in located:
+            mpath = self.mirror_path(r["provider"], r["repo"])
+            if mpath in tried:
+                continue
+            tried.append(mpath)
+            if not (mpath / "HEAD").exists():
+                continue
+            try:
+                content = mirror.read_blob(mpath, sym["blob_sha"])
+            except mirror.GitError:
+                continue
+            src = r
+            break
+        if content is None:
+            where = ", ".join(sorted({r["repo"] for r in located})) or "no branch references it"
+            return {"error": f"no local mirror holds this file ({where}); mirrors live in "
+                             f"{Path(self.cfg.cache_dir) / 'repos'}: run `org-code-graph sync` first "
+                             "(e.g. after importing a database)", "id": symbol_id}
+        lines = content.decode("utf-8", "replace").splitlines()
+        start, end = int(sym["start_line"]), int(sym["end_line"] or sym["start_line"])
+        first = max(1, start - context)
+        last = min(len(lines), end + context)
+        truncated = last - first + 1 > max_lines
+        if truncated:
+            last = first + max(max_lines, 1) - 1
+        same_repo = [r for r in located if r["repo"] == src["repo"]]
+        out: dict[str, Any] = {
+            "id": sym["id"], "qualified_name": sym["qualified_name"], "kind": sym["kind"],
+            "language": sym["language"], "signature": sym["signature"], "repo": src["repo"],
+            "path": src["path"], "branches": sorted({r["branch"] for r in same_repo},
+                                                    key=lambda b: (b != src["branch"], b)),
+            "start_line": start, "end_line": end, "lines": f"{first}-{last}",
+        }
+        other_paths = sorted({r["path"] for r in same_repo} - {src["path"]})
+        if other_paths:
+            out["also_at"] = other_paths
+        other_repos = sorted({r["repo"] for r in located} - {src["repo"]})
+        if other_repos:
+            out["also_in"] = other_repos
+        if truncated:
+            out["truncated"] = f"showing {last - first + 1} of {min(len(lines), end + context) - first + 1} lines; " \
+                               "raise max_lines to see more"
+        out["source"] = "\n".join(lines[first - 1 : last])
+        return out
 
 
 def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:

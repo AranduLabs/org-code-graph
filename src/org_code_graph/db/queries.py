@@ -167,20 +167,34 @@ def _filter_params(repo, language, topic) -> dict[str, Any]:
 
 
 def _group(rows: list[dict[str, Any]], top_k: int) -> list[dict[str, Any]]:
-    """Collapse per-branch rows into one hit per (symbol, repo)."""
+    """Collapse rows into one hit per (repo, qualified_name, kind): the same symbol on several branches,
+    or in different versions of the file (different blobs), is one result with a list of locations.
+
+    The hit carries the best-scoring version's id/lines/signature; a location whose version starts
+    on another line carries its own ``start_line``. Rows must come ordered by score desc.
+    """
     hits: dict[tuple, dict[str, Any]] = {}
     for r in rows:
-        key = (r["id"], r["repo"])
+        key = (r["repo"], r["qualified_name"], r["kind"])
         hit = hits.get(key)
         if hit is None:
             hit = {k: r[k] for k in ("id", "name", "kind", "signature", "scope", "qualified_name",
                                      "description", "start_line", "end_line", "language", "repo")}
             hit["score"] = round(float(r["score"]), 4)
             hit["locations"] = []
+            hit["_seen"] = set()
             hits[key] = hit
-        hit["locations"].append({k: r.get(k) for k in ("branch", "path", "is_default", "author",
-                                                       "updated_at", "commit_sha")}
-                                | ({"status": r["status"]} if "status" in r else {}))
+        if (r.get("branch"), r.get("path")) in hit["_seen"]:
+            continue  # e.g. a property getter and its setter
+        hit["_seen"].add((r.get("branch"), r.get("path")))
+        loc = {k: r.get(k) for k in ("branch", "path", "is_default", "author", "updated_at", "commit_sha")}
+        if "status" in r:
+            loc["status"] = r["status"]
+        if r["start_line"] != hit["start_line"]:
+            loc["start_line"] = r["start_line"]
+        hit["locations"].append(loc)
+    for h in hits.values():
+        del h["_seen"]
     ordered = sorted(hits.values(), key=lambda h: -h["score"])
     for h in ordered:
         h["locations"].sort(key=lambda l: (not l["is_default"], l["branch"] or ""))
@@ -286,8 +300,27 @@ def resolve_repo(db: GraphDB, repo: str) -> dict[str, Any] | None:
     return rows[0] if rows else None
 
 
-def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None,
-                       max_files: int = 500) -> dict[str, Any] | None:
+_TEST_DIRS = {"test", "tests", "__tests__", "testing", "spec", "specs"}
+_TEST_FILE_RE = re.compile(r"^(test_.*\.py|conftest\.py|.*_test\.[^.]+|.*\.(spec|test)\.[^.]+)$")
+STRUCTURE_DETAILS = ("files", "outline", "full")
+
+
+def is_test_path(path: str) -> bool:
+    """Heuristic: a ``test``/``tests`` directory, or ``test_*.py`` / ``*_test.*`` / ``*.spec.*`` / ``*.test.*``."""
+    parts = path.split("/")
+    return any(p.lower() in _TEST_DIRS for p in parts[:-1]) or bool(_TEST_FILE_RE.match(parts[-1]))
+
+
+def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None, max_files: int = 500,
+                       path_prefix: str | None = None, include_tests: bool = True,
+                       detail: str = "outline") -> dict[str, Any] | None:
+    """Files of one branch with their symbols.
+
+    ``detail``: "files" (path, language, symbol count) | "outline" (top-level classes/functions with
+    signatures) | "full" (methods too, nested under their class in ``members``).
+    """
+    if detail not in STRUCTURE_DETAILS:
+        raise ValueError(f"detail must be one of {', '.join(STRUCTURE_DETAILS)}")
     info = resolve_repo(db, repo)
     if info is None:
         return None
@@ -299,17 +332,54 @@ def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None,
                         "RETURN b.name AS name, b.is_default AS is_default, b.author AS author, "
                         "b.updated_at AS updated_at, b.commit_sha AS commit_sha ORDER BY b.name",
                         {"r": info["id"]})
-    files = db.query("""
-        MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(f:FileBlob)
-        OPTIONAL MATCH (f)-[:DEFINES]->(s:Symbol) WHERE s.scope IS NULL OR s.scope = ''
-        WITH c.path AS path, f.language AS language,
-             collect(CASE WHEN s IS NULL THEN NULL ELSE {name: s.name, kind: s.kind, signature: s.signature,
-                                                         line: s.start_line} END) AS symbols
-        RETURN path, language, symbols ORDER BY path LIMIT $n
-    """, {"b": f"{info['id']}@{branch}", "n": max_files})
-    for f in files:
-        f["symbols"] = sorted([s for s in f["symbols"] if s], key=lambda s: s.get("line") or 0)
-    return {"repo": info["full_name"], "branch": branch, "branches": branches, "files": files}
+    prefix = (path_prefix or "").lstrip("/")
+    files = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(f:FileBlob) WHERE c.path STARTS WITH $prefix "
+                     "RETURN c.path AS path, f.language AS language, f.sha AS sha ORDER BY path",
+                     {"b": f"{info['id']}@{branch}", "prefix": prefix})
+    if not include_tests:
+        files = [f for f in files if not is_test_path(f["path"])]
+    total = len(files)
+    files = files[:max_files]
+    shas = list({f["sha"] for f in files})
+    if detail == "files":
+        counts: dict[str, int] = {}
+        for chunk in _chunks(shas, 2000):
+            for r in db.query("UNWIND $shas AS sha MATCH (:FileBlob {sha:sha})-[:DEFINES]->(s:Symbol) "
+                              "RETURN sha, count(s) AS n", {"shas": chunk}):
+                counts[r["sha"]] = r["n"]
+        for f in files:
+            f["symbols"] = counts.get(f.pop("sha"), 0)
+    else:
+        by_sha: dict[str, list[dict[str, Any]]] = {}
+        top_only = "" if detail == "full" else "WHERE s.scope IS NULL OR s.scope = '' "
+        for chunk in _chunks(shas, 2000):
+            for r in db.query("UNWIND $shas AS sha MATCH (:FileBlob {sha:sha})-[:DEFINES]->(s:Symbol) "
+                              f"{top_only}RETURN sha, s.name AS name, s.kind AS kind, s.signature AS signature, "
+                              "s.start_line AS line, s.scope AS scope", {"shas": chunk}):
+                by_sha.setdefault(r.pop("sha"), []).append(r)
+        for f in files:
+            f["symbols"] = _nest(sorted(by_sha.get(f.pop("sha"), []), key=lambda s: s.get("line") or 0))
+    out = {"repo": info["full_name"], "branch": branch, "branches": branches, "files": files}
+    if total > len(files):
+        out["truncated"] = True
+        out["total_files"] = total
+    return out
+
+
+def _nest(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach symbols to their enclosing symbol (``members``) by qualified name; drop ``scope``."""
+    by_qual: dict[str, dict[str, Any]] = {}
+    roots: list[dict[str, Any]] = []
+    for s in symbols:
+        scope = s.pop("scope", None) or ""
+        qual = f"{scope}.{s['name']}" if scope else s["name"]
+        parent = by_qual.get(scope) if scope else None
+        if parent is not None:
+            parent.setdefault("members", []).append(s)
+        else:
+            roots.append(s)
+        by_qual.setdefault(qual, s)
+    return roots
 
 
 # -- index metadata -------------------------------------------------------------------
@@ -324,6 +394,35 @@ def get_index_version(db: GraphDB) -> int | None:
 
 def set_index_version(db: GraphDB, version: int) -> None:
     db.query("MERGE (m:OrgCodeGraphMeta {key:'index'}) SET m.version = $v", {"v": version})
+
+
+def symbol_locations(db: GraphDB, symbol_id: str) -> list[dict[str, Any]]:
+    """The symbol's properties plus every (repo, branch, path) that contains its blob; default branches first."""
+    return db.query("""
+        MATCH (f:FileBlob)-[:DEFINES]->(s:Symbol {id:$id})
+        OPTIONAL MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(f)
+        RETURN s.id AS id, s.name AS name, s.kind AS kind, s.qualified_name AS qualified_name,
+               s.signature AS signature, s.start_line AS start_line, s.end_line AS end_line,
+               coalesce(s.language, f.language) AS language, f.sha AS blob_sha,
+               r.id AS repo_id, r.full_name AS repo, r.provider AS provider,
+               b.name AS branch, b.is_default AS is_default, c.path AS path
+        ORDER BY b.is_default DESC, repo, branch
+    """, {"id": symbol_id})
+
+
+def find_symbol_id(db: GraphDB, repo: str, path: str, name: str, branch: str | None = None) -> str | None:
+    """Id of the symbol named ``name`` (qualified, e.g. ``Flask.route``, or plain) in ``repo``:``path``.
+
+    Prefers an exact qualified-name match and the default branch (or ``branch`` when given).
+    """
+    rows = db.query("""
+        MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol)
+        WHERE (r.id = $repo OR r.full_name = $repo OR r.name = $repo) AND c.path = $path
+          AND (s.qualified_name = $name OR s.name = $name) AND ($branch IS NULL OR b.name = $branch)
+        RETURN s.id AS id, s.qualified_name = $name AS exact, b.is_default AS is_default, s.start_line AS line
+        ORDER BY exact DESC, is_default DESC, line LIMIT 1
+    """, {"repo": repo, "path": path.lstrip("/"), "name": name, "branch": branch})
+    return rows[0]["id"] if rows else None
 
 
 def stats(db: GraphDB) -> dict[str, Any]:
