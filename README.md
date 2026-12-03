@@ -112,9 +112,31 @@ Environment overrides:
 | `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |
 | `org-code-graph serve [--sync-interval 15m]` | MCP stdio server (optionally syncing in-process) |
 | `org-code-graph doctor [--download-model]` | check git, ctags, config, tokens, database and model |
+| `org-code-graph export graph.tgz` / `import graph.tgz [--force]` | share an indexed database with a teammate |
 
 All query commands take `--json`. Scores use Relate's cosine scale (0..1, **0.5 = unrelated**); with bge-small, real
 overlaps score ≈ 0.85–0.95 and unrelated code ≈ 0.70–0.78, hence the `0.8` default.
+
+## Sharing a database with a teammate
+
+The expensive part of the first sync is parsing and embedding; the graph itself only stores content-addressed data
+(`github:org/repo`, blob SHAs), no machine-specific paths. So a teammate can start from your database:
+
+```bash
+# you (stop `watch` / `serve` first: export refuses while another process writes to the store)
+org-code-graph export pallets-graph.tgz
+
+# your teammate, in an empty folder
+org-code-graph import pallets-graph.tgz      # also writes org-code-graph.yaml with your sources (no tokens)
+export GITHUB_TOKEN=...
+org-code-graph sync                          # clones the mirrors, re-indexes only what changed since the export
+```
+
+The archive holds the store plus a `manifest.json` (versions, embedding model, sources, counts, export date).
+`import` checks the archive (no absolute paths, `..` or links), refuses to overwrite an existing database unless
+`--force` (the old one is kept as `graph.bak-<timestamp>`), and warns when the embedding model or the
+org-code-graph / relate-db versions differ from yours. Mirrors and the embedding model are not included: they are
+re-created on the first `sync`.
 
 ## Graph views
 

@@ -374,6 +374,80 @@ def doctor(config: Optional[Path] = ConfigOpt,
         raise typer.Exit(1)
 
 
+def _human_bytes(n: int) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n} B"
+
+
+@app.command("export")
+def export_cmd(archive: Path = typer.Argument(..., help="Output file, e.g. pallets-graph.tgz"),
+               config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt) -> None:
+    """Package the database (+ manifest) so a teammate can import it instead of re-indexing."""
+    from org_code_graph.portable import PortableError, export_store
+
+    cfg = _cfg(config, db)
+    try:
+        with console.status("exporting…"):
+            m = export_store(cfg, archive)
+    except PortableError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    st = m["stats"]
+    console.print(f"[green]wrote {archive}[/green] ({_human_bytes(m['archive_bytes'])}): {st['Repository']} repos, "
+                  f"{st['Branch']} branches, {st['Symbol']} symbols · model {(m['embedding'] or {}).get('model')}")
+    console.print("Your teammate runs: [bold]org-code-graph import "
+                  f"{archive.name}[/bold] then [bold]org-code-graph sync[/bold] (with their own token).")
+
+
+@app.command("import")
+def import_cmd(archive: Path = typer.Argument(..., exists=True, dir_okay=False, help="File created by `export`"),
+               config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+               force: bool = typer.Option(False, "--force", help="Replace an existing database (kept as backup)"),
+               write_config: Optional[bool] = typer.Option(
+                   None, "--write-config/--no-write-config",
+                   help="Create org-code-graph.yaml from the exporter's sources (default: only if missing)")) -> None:
+    """Install a database exported by a teammate, then run `sync` to catch up."""
+    from org_code_graph.config import DEFAULT_CONFIG_FILE
+    from org_code_graph.portable import PortableError, compatibility_warnings, config_from_manifest, import_store, \
+        read_manifest
+
+    try:
+        manifest = read_manifest(archive)
+    except PortableError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    cfg_path = config or Path(DEFAULT_CONFIG_FILE)
+    wrote_config = False
+    if write_config or (write_config is None and not cfg_path.exists()):
+        if cfg_path.exists() and not force:
+            err.print(f"[red]{cfg_path} exists: use --force to overwrite it[/red]")
+            raise typer.Exit(1)
+        cfg_path.write_text(config_from_manifest(manifest))
+        wrote_config = True
+    cfg = _cfg(cfg_path if cfg_path.exists() else None, db)
+    try:
+        with console.status("importing…"):
+            m = import_store(cfg, archive, force=force)
+    except PortableError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(1)
+    st = m["stats"]
+    console.print(f"[green]imported[/green] {st['Repository']} repos, {st['Branch']} branches, {st['Symbol']} symbols "
+                  f"into {cfg.db_path}")
+    console.print(f"[dim]exported {m['created_at']} · last sync {st.get('last_synced_at') or '—'}[/dim]")
+    if m.get("backup"):
+        console.print(f"previous database kept at {m['backup']}")
+    if wrote_config:
+        console.print(f"wrote {cfg_path} with the exporter's sources (tokens are not included)")
+    for w in compatibility_warnings(m, cfg):
+        err.print(f"[yellow]warning:[/yellow] {w}")
+    console.print("Next: export your token (GITHUB_TOKEN / GITLAB_TOKEN) and run [bold]org-code-graph sync[/bold] — "
+                  "only changes since the export are processed.")
+
+
 @app.command()
 def serve(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
           sync_interval: Optional[str] = typer.Option(None, "--sync-interval",
