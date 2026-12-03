@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "codegraph"
+name = "org-code-graph"
 version = "0.1.0"
 description = "Multi-repo, multi-branch code intelligence graph on Relate (CLI + MCP)"
 readme = "README.md"
@@ -22,10 +22,10 @@ dependencies = [
 dev = ["pytest>=8", "respx>=0.21"]
 
 [project.scripts]
-org-code-graph = "codegraph.cli.main:app"
+org-code-graph = "org_code_graph.cli.main:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/codegraph"]
+packages = ["src/org_code_graph"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

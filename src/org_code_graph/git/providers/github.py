@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from codegraph.git.providers.base import OrgInfo, Provider, RepoInfo, normalize_percentages
+from org_code_graph.git.providers.base import OrgInfo, Provider, RepoInfo, normalize_percentages
 
 API = "https://api.github.com"
 

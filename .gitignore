@@ -4,7 +4,7 @@ __pycache__/
 .pytest_cache/
 .codegraph/
 *.rl
-codegraph.yaml
+org-code-graph.yaml
 .env
 dist/
 *.egg-info/

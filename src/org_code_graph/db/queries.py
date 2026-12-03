@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from codegraph.db.client import GraphDB, Tx
-from codegraph.db.schema import VECTOR_INDEX, FULLTEXT_INDEX
+from org_code_graph.db.client import GraphDB, Tx
+from org_code_graph.db.schema import VECTOR_INDEX, FULLTEXT_INDEX
 
 CHUNK = 500
 

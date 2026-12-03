@@ -1,10 +1,10 @@
 import pytest
 
-from codegraph.db import queries
-from codegraph.git import mirror
-from codegraph.git.providers.base import local_repo
-from codegraph.sync import indexer
-from codegraph.sync.engine import SyncEngine, infer_topics
+from org_code_graph.db import queries
+from org_code_graph.git import mirror
+from org_code_graph.git.providers.base import local_repo
+from org_code_graph.sync import indexer
+from org_code_graph.sync.engine import SyncEngine, infer_topics
 from tests.fixtures.gitrepo import TempRepo
 
 BILLING = '''

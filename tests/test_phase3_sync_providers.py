@@ -5,16 +5,16 @@ import httpx
 import pytest
 import respx
 
-from codegraph.config import load_config, parse_interval
-from codegraph.db import queries
-from codegraph.git.providers.base import local_repo
-from codegraph.git.providers.github import GitHubProvider
-from codegraph.git.providers.gitlab import GitLabProvider
-from codegraph.sync import indexer
-from codegraph.sync.engine import SyncEngine
-from codegraph.sync.scheduler import PeriodicSync
-from codegraph.sync.sources import resolve_source
-from codegraph.config import SourceConfig
+from org_code_graph.config import load_config, parse_interval
+from org_code_graph.db import queries
+from org_code_graph.git.providers.base import local_repo
+from org_code_graph.git.providers.github import GitHubProvider
+from org_code_graph.git.providers.gitlab import GitLabProvider
+from org_code_graph.sync import indexer
+from org_code_graph.sync.engine import SyncEngine
+from org_code_graph.sync.scheduler import PeriodicSync
+from org_code_graph.sync.sources import resolve_source
+from org_code_graph.config import SourceConfig
 from tests.fixtures.gitrepo import TempRepo
 
 
@@ -165,7 +165,7 @@ def test_scheduler_survives_errors_and_runs_periodically():
 
 
 def test_config_loading(tmp_path, monkeypatch):
-    cfg_file = tmp_path / "codegraph.yaml"
+    cfg_file = tmp_path / "org-code-graph.yaml"
     cfg_file.write_text("""
 database: {path: data/graph}
 sync: {interval_minutes: 30m}

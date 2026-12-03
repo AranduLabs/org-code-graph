@@ -5,10 +5,10 @@ from __future__ import annotations
 import fnmatch
 import logging
 
-from codegraph.config import Config, SourceConfig
-from codegraph.git.providers.base import Provider, RepoInfo, local_repo
-from codegraph.git.providers.github import GitHubProvider
-from codegraph.git.providers.gitlab import GitLabProvider
+from org_code_graph.config import Config, SourceConfig
+from org_code_graph.git.providers.base import Provider, RepoInfo, local_repo
+from org_code_graph.git.providers.github import GitHubProvider
+from org_code_graph.git.providers.gitlab import GitLabProvider
 
 log = logging.getLogger(__name__)
 

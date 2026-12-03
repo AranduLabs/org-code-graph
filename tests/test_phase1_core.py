@@ -2,11 +2,11 @@ import threading
 
 import pytest
 
-from codegraph.db import queries
-from codegraph.db.client import GraphDB, StoreLockedError
-from codegraph.parsing.ctags import parse_file, parse_files
-from codegraph.parsing.embeddings import FastEmbedder
-from codegraph.sync.indexer import BlobInput, index_blobs
+from org_code_graph.db import queries
+from org_code_graph.db.client import GraphDB, StoreLockedError
+from org_code_graph.parsing.ctags import parse_file, parse_files
+from org_code_graph.parsing.embeddings import FastEmbedder
+from org_code_graph.sync.indexer import BlobInput, index_blobs
 
 PY = b'''import time
 

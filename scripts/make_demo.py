@@ -1,6 +1,6 @@
-"""Create a small demo "organization" of local git repos + a codegraph.demo.yaml.
+"""Create a small demo "organization" of local git repos + an org-code-graph.yaml.
 
-    python scripts/make_demo.py demo/        # then: org-code-graph sync -c demo/codegraph.yaml
+    python scripts/make_demo.py demo/        # then: org-code-graph sync -c demo/org-code-graph.yaml
 """
 
 from __future__ import annotations
@@ -94,14 +94,14 @@ def main(target: str) -> None:
     web.commit(WEB_FEATURE, "wip: password reset", author="Dave", email="dave@acme.dev")
     web.checkout("main")
 
-    (root / "codegraph.yaml").write_text("""\
+    (root / "org-code-graph.yaml").write_text("""\
 database: {path: .codegraph/graph}
 cache_dir: .codegraph
 sources:
   - provider: local
     repos: [repos/payments, repos/web]
 """)
-    print(f"demo ready: org-code-graph sync -c {root / 'codegraph.yaml'}")
+    print(f"demo ready: org-code-graph sync -c {root / 'org-code-graph.yaml'}")
 
 
 if __name__ == "__main__":

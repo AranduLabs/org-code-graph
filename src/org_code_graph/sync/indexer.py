@@ -6,10 +6,10 @@ import hashlib
 import re
 from dataclasses import dataclass
 
-from codegraph.db import queries
-from codegraph.db.client import GraphDB
-from codegraph.parsing.ctags import ParsedFile, ParsedSymbol, parse_files
-from codegraph.parsing.embeddings import Embedder
+from org_code_graph.db import queries
+from org_code_graph.db.client import GraphDB
+from org_code_graph.parsing.ctags import ParsedFile, ParsedSymbol, parse_files
+from org_code_graph.parsing.embeddings import Embedder
 
 
 @dataclass

@@ -1,8 +1,8 @@
 import pytest
 
-from codegraph.db.client import GraphDB
-from codegraph.db.schema import ensure_schema
-from codegraph.parsing.embeddings import HashEmbedder
+from org_code_graph.db.client import GraphDB
+from org_code_graph.db.schema import ensure_schema
+from org_code_graph.parsing.embeddings import HashEmbedder
 
 
 @pytest.fixture

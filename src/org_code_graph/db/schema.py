@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from codegraph.db.client import GraphDB
+from org_code_graph.db.client import GraphDB
 
 EMBEDDING_DIM = 384
 VECTOR_INDEX = "symbol_embedding"

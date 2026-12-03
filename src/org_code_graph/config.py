@@ -10,7 +10,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG_FILE = "codegraph.yaml"
+DEFAULT_CONFIG_FILE = "org-code-graph.yaml"
 
 
 @dataclass
@@ -64,7 +64,7 @@ def _expand(value: str) -> str:
 
 
 def load_config(path: str | Path | None = None) -> Config:
-    """Load ``path`` (default ``./codegraph.yaml`` if present). Env overrides: CODEGRAPH_DB, CODEGRAPH_CACHE."""
+    """Load ``path`` (default ``./org-code-graph.yaml`` if present). Env overrides: CODEGRAPH_DB, CODEGRAPH_CACHE."""
     p = Path(path) if path else Path(DEFAULT_CONFIG_FILE)
     raw: dict[str, Any] = {}
     if p.exists():

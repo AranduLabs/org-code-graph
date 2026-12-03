@@ -5,10 +5,10 @@ import anyio
 import pytest
 from typer.testing import CliRunner
 
-from codegraph.app import assert_read_only_cypher, open_app
-from codegraph.cli.main import app as cli
-from codegraph.config import load_config
-from codegraph.mcp.server import CodeGraphTools, build_server
+from org_code_graph.app import assert_read_only_cypher, open_app
+from org_code_graph.cli.main import app as cli
+from org_code_graph.config import load_config
+from org_code_graph.mcp.server import CodeGraphTools, build_server
 from tests.fixtures.gitrepo import TempRepo
 
 runner = CliRunner()
@@ -41,7 +41,7 @@ def workspace(tmp_path):
     repo.checkout("feat/payment-retry", create=True)
     repo.commit({"retry.py": RETRY}, "retry", author="Alice")
     repo.checkout("main")
-    cfg = tmp_path / "codegraph.yaml"
+    cfg = tmp_path / "org-code-graph.yaml"
     cfg.write_text(f"""
 database: {{path: data/graph}}
 cache_dir: data/cache
@@ -66,7 +66,7 @@ def seeded(workspace):
 
 
 def test_init_scaffolds_config(tmp_path):
-    target = tmp_path / "codegraph.yaml"
+    target = tmp_path / "org-code-graph.yaml"
     invoke("init", "--path", target)
     assert "sources:" in target.read_text()
     assert runner.invoke(cli, ["init", "--path", str(target)]).exit_code == 1
@@ -177,7 +177,7 @@ def test_mcp_stdio_end_to_end(seeded):
     from mcp.client.stdio import stdio_client
 
     params = StdioServerParameters(command=sys.executable,
-                                   args=["-m", "codegraph.cli.main", "serve", "-c", str(seeded)])
+                                   args=["-m", "org_code_graph.cli.main", "serve", "-c", str(seeded)])
 
     async def go():
         async with stdio_client(params) as (read, write):

@@ -7,14 +7,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from codegraph.config import Config, SourceConfig
-from codegraph.db import queries
-from codegraph.db.client import GraphDB, open_db
-from codegraph.db.schema import ensure_schema
-from codegraph.git.providers.base import RepoInfo
-from codegraph.parsing.embeddings import Embedder, FastEmbedder, HashEmbedder
-from codegraph.sync.engine import SyncEngine, SyncReport
-from codegraph.sync.sources import resolve_repos, resolve_source
+from org_code_graph.config import Config, SourceConfig
+from org_code_graph.db import queries
+from org_code_graph.db.client import GraphDB, open_db
+from org_code_graph.db.schema import ensure_schema
+from org_code_graph.git.providers.base import RepoInfo
+from org_code_graph.parsing.embeddings import Embedder, FastEmbedder, HashEmbedder
+from org_code_graph.sync.engine import SyncEngine, SyncReport
+from org_code_graph.sync.sources import resolve_repos, resolve_source
 
 log = logging.getLogger(__name__)
 

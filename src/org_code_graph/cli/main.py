@@ -14,18 +14,18 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from codegraph.app import App, open_app
-from codegraph.config import DEFAULT_CONFIG_FILE, EXAMPLE_CONFIG, Config, SourceConfig, load_config, parse_interval
-from codegraph.db import queries
-from codegraph.sync.engine import SyncReport
-from codegraph.sync.scheduler import PeriodicSync
+from org_code_graph.app import App, open_app
+from org_code_graph.config import DEFAULT_CONFIG_FILE, EXAMPLE_CONFIG, Config, SourceConfig, load_config, parse_interval
+from org_code_graph.db import queries
+from org_code_graph.sync.engine import SyncReport
+from org_code_graph.sync.scheduler import PeriodicSync
 
 app = typer.Typer(help="CodeGraph — multi-repo, multi-branch code intelligence on Relate.",
                   no_args_is_help=True, add_completion=False)
 console = Console()
 err = Console(stderr=True)
 
-ConfigOpt = typer.Option(None, "--config", "-c", help="Path to codegraph.yaml")
+ConfigOpt = typer.Option(None, "--config", "-c", help="Path to org-code-graph.yaml")
 DbOpt = typer.Option(None, "--db", help="Database path (overrides config)")
 
 
@@ -70,7 +70,7 @@ def _print_report(report: SyncReport) -> None:
 @app.command()
 def init(path: Path = typer.Option(Path(DEFAULT_CONFIG_FILE), "--path", help="Where to write the config"),
          force: bool = typer.Option(False, "--force", help="Overwrite an existing file")) -> None:
-    """Scaffold a codegraph.yaml."""
+    """Scaffold a org-code-graph.yaml."""
     if path.exists() and not force:
         err.print(f"[yellow]{path} already exists (use --force to overwrite)[/yellow]")
         raise typer.Exit(1)
@@ -256,7 +256,7 @@ def serve(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
           sync_interval: Optional[str] = typer.Option(None, "--sync-interval",
                                                       help="Run periodic sync in-process (e.g. 15m)")) -> None:
     """Start the MCP stdio server."""
-    from codegraph.mcp.server import serve as run_server
+    from org_code_graph.mcp.server import serve as run_server
 
     logging.basicConfig(stream=sys.stderr, level=logging.INFO)  # stdout belongs to the MCP protocol
     cfg = _cfg(config, db)

@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import httpx
 
-from codegraph.git.providers.base import OrgInfo, Provider, RepoInfo
+from org_code_graph.git.providers.base import OrgInfo, Provider, RepoInfo
 
 DEFAULT_BASE = "https://gitlab.com"
 

@@ -10,12 +10,12 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
-from codegraph.db import queries
-from codegraph.db.client import GraphDB
-from codegraph.git import mirror
-from codegraph.git.providers.base import RepoInfo
-from codegraph.parsing.embeddings import Embedder
-from codegraph.sync.indexer import BlobInput, index_blobs
+from org_code_graph.db import queries
+from org_code_graph.db.client import GraphDB
+from org_code_graph.git import mirror
+from org_code_graph.git.providers.base import RepoInfo
+from org_code_graph.parsing.embeddings import Embedder
+from org_code_graph.sync.indexer import BlobInput, index_blobs
 
 log = logging.getLogger(__name__)
 
@@ -207,7 +207,7 @@ class SyncEngine:
             "MATCH (:Repository {id:$r})-[:HAS_BRANCH]->(b:Branch {is_default:true})-[:CONTAINS_FILE]->(f:FileBlob) "
             "WHERE f.language IS NOT NULL RETURN f.language AS lang, sum(f.size) AS bytes", {"r": repo.id})
         langs = {r["lang"]: int(r["bytes"] or 0) for r in rows}
-        from codegraph.git.providers.base import normalize_percentages
+        from org_code_graph.git.providers.base import normalize_percentages
 
         self.db.transaction(lambda tx: queries.set_repo_languages(tx, repo.id, normalize_percentages(langs)))
 

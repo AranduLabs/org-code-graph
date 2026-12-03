@@ -46,12 +46,12 @@ macOS the BSD `ctags` on PATH is skipped automatically).
 
 ```bash
 uv venv -p 3.11 && uv pip install -e '.[dev]'     # or: pip install -e '.[dev]'
-org-code-graph init                                     # writes codegraph.yaml
+org-code-graph init                                     # writes org-code-graph.yaml
 export GITHUB_TOKEN=...  GITLAB_TOKEN=...          # read access to the repos (private repos need it)
 org-code-graph sync
 ```
 
-`codegraph.yaml` (see [`codegraph.example.yaml`](codegraph.example.yaml)):
+`org-code-graph.yaml` (see [`org-code-graph.example.yaml`](org-code-graph.example.yaml)):
 
 ```yaml
 database: {path: .codegraph/graph}   # Relate directory store
@@ -72,7 +72,7 @@ sources:
 
 | Command | |
 |---|---|
-| `org-code-graph init` | scaffold `codegraph.yaml` |
+| `org-code-graph init` | scaffold `org-code-graph.yaml` |
 | `org-code-graph sync [--provider github --org acme] [--repo owner/name] [--only repo]` | one-shot incremental sync |
 | `org-code-graph watch [--interval 15m]` | periodic sync with diff logs |
 | `org-code-graph search "retry failed payment" [--repo] [--language] [--topic] [--branches all\|main\|non-default]` | semantic search |
@@ -93,7 +93,7 @@ always rolled back), `status`.
 **Claude Code**
 
 ```bash
-claude mcp add org-code-graph -- org-code-graph serve -c /abs/path/codegraph.yaml --sync-interval 15m
+claude mcp add org-code-graph -- org-code-graph serve -c /abs/path/org-code-graph.yaml --sync-interval 15m
 ```
 
 or `.mcp.json`:
@@ -101,7 +101,7 @@ or `.mcp.json`:
 ```json
 { "mcpServers": { "org-code-graph": {
     "command": "/abs/path/.venv/bin/org-code-graph",
-    "args": ["serve", "-c", "/abs/path/codegraph.yaml", "--sync-interval", "15m"] } } }
+    "args": ["serve", "-c", "/abs/path/org-code-graph.yaml", "--sync-interval", "15m"] } } }
 ```
 
 **Cursor** (`~/.cursor/mcp.json`): same `mcpServers` block as above.
@@ -110,7 +110,7 @@ or `.mcp.json`:
 
 ```json
 { "mcp": { "org-code-graph": { "type": "local", "enabled": true,
-    "command": ["/abs/path/.venv/bin/org-code-graph", "serve", "-c", "/abs/path/codegraph.yaml"] } } }
+    "command": ["/abs/path/.venv/bin/org-code-graph", "serve", "-c", "/abs/path/org-code-graph.yaml"] } } }
 ```
 
 Suggested agent rule (CLAUDE.md / AGENTS.md): *"Before implementing a new function, call `find_similar_implementations`
@@ -120,14 +120,14 @@ and `check_branch_overlap` with a one-line description of it; reuse or coordinat
 
 ```bash
 python scripts/make_demo.py demo                 # 2 repos; Alice & Dave have WIP feature branches
-org-code-graph sync -c demo/codegraph.yaml            # ~10s incl. first model download
-org-code-graph sync -c demo/codegraph.yaml            # incremental: 4 branches unchanged, 0 blobs
-org-code-graph search "format money as currency" -c demo/codegraph.yaml
-org-code-graph overlap "retry a payment that failed" -c demo/codegraph.yaml
+org-code-graph sync -c demo/org-code-graph.yaml            # ~10s incl. first model download
+org-code-graph sync -c demo/org-code-graph.yaml            # incremental: 4 branches unchanged, 0 blobs
+org-code-graph search "format money as currency" -c demo/org-code-graph.yaml
+org-code-graph overlap "retry a payment that failed" -c demo/org-code-graph.yaml
 #  ⚠ possible overlap … retry_failed_charge … feat/charge-retries … new · Alice
 ```
 
-Then with the agent: register the MCP server pointing at `demo/codegraph.yaml` and ask
+Then with the agent: register the MCP server pointing at `demo/org-code-graph.yaml` and ask
 *"Add a helper that retries failed card charges with backoff to the payments service."* The agent calls
 `check_branch_overlap`, finds `retry_failed_charge` on Alice's `feat/charge-retries` branch (new, not on `main`),
 and suggests building on it or coordinating with Alice instead of writing a duplicate.

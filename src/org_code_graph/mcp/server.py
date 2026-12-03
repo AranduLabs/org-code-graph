@@ -10,9 +10,9 @@ from typing import Any
 
 import anyio
 
-from codegraph.app import App, run_read_only_cypher
-from codegraph.db import queries
-from codegraph.sync.scheduler import PeriodicSync
+from org_code_graph.app import App, run_read_only_cypher
+from org_code_graph.db import queries
+from org_code_graph.sync.scheduler import PeriodicSync
 
 log = logging.getLogger(__name__)
 
