@@ -1,4 +1,4 @@
-"""MCP stdio server exposing CodeGraph to coding agents."""
+"""MCP stdio server exposing org-code-graph to coding agents."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from org_code_graph.sync.scheduler import PeriodicSync
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
-CodeGraph indexes every active branch of the organization's repositories (functions, classes,
+org-code-graph indexes every active branch of the organization's repositories (functions, classes,
 methods with signatures and docstrings, plus vector embeddings).
 Before writing new code: call `find_similar_implementations` to reuse existing code, and
 `check_branch_overlap` to see if a colleague is already building the same thing on another branch.
@@ -40,7 +40,7 @@ def to_jsonable(value: Any) -> Any:
     return str(value)
 
 
-class CodeGraphTools:
+class OrgCodeGraphTools:
     """Tool handlers (sync; the MCP layer runs them in worker threads)."""
 
     def __init__(self, app: App, scheduler: PeriodicSync | None = None):
@@ -104,7 +104,7 @@ class CodeGraphTools:
         return out
 
 
-def build_server(tools: CodeGraphTools):
+def build_server(tools: OrgCodeGraphTools):
     from mcp.server.mcpserver import MCPServer
 
     server = MCPServer(name="org-code-graph", instructions=INSTRUCTIONS)
@@ -164,7 +164,7 @@ def serve(app: App, sync_interval_minutes: float | None = None) -> None:
     if sync_interval_minutes and app.engine is not None:
         scheduler = PeriodicSync(lambda: app.sync(), interval_s=sync_interval_minutes * 60,
                                  on_result=lambda r: log.info("periodic sync: %s", r)).start()
-    tools = CodeGraphTools(app, scheduler)
+    tools = OrgCodeGraphTools(app, scheduler)
     try:
         build_server(tools).run("stdio")
     finally:

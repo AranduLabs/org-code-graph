@@ -17,7 +17,7 @@ class GitHubProvider(Provider):
         self.token = token
         self.base_url = (base_url or API).rstrip("/")
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-                   "User-Agent": "codegraph"}
+                   "User-Agent": "org-code-graph"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         self.client = client or httpx.Client(headers=headers, timeout=30,

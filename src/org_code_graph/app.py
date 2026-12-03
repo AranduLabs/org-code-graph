@@ -88,12 +88,12 @@ def open_app(cfg: Config, read_only: bool = False, fallback_read_only: bool = Tr
     meta = _embedding_meta(cfg, embedder)
     if not db.read_only:
         ensure_schema(db, dim=embedder.dim)
-        rows = db.query("MERGE (m:CodeGraphMeta {key:'embedding'}) ON CREATE SET m += $meta "
+        rows = db.query("MERGE (m:OrgCodeGraphMeta {key:'embedding'}) ON CREATE SET m += $meta "
                         "RETURN m.backend AS backend, m.model AS model", {"meta": meta})
         app.engine = SyncEngine(db, embedder, cfg.cache_dir, ctags=cfg.ctags_path,
                                 max_file_bytes=cfg.max_file_kb * 1024)
     else:
-        rows = db.query("MATCH (m:CodeGraphMeta {key:'embedding'}) RETURN m.backend AS backend, m.model AS model")
+        rows = db.query("MATCH (m:OrgCodeGraphMeta {key:'embedding'}) RETURN m.backend AS backend, m.model AS model")
     if rows and (rows[0]["backend"], rows[0]["model"]) != (meta["backend"], meta["model"]):
         app.warnings.append(f"index was built with {rows[0]['backend']}/{rows[0]['model']} but "
                             f"queries use {meta['backend']}/{meta['model']}; results will be poor")

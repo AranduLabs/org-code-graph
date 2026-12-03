@@ -44,7 +44,7 @@ class GraphDB:
         self.read_only = read_only
         self._queue: queue.Queue = queue.Queue()
         self._ready: Future = Future()
-        self._thread = threading.Thread(target=self._worker, name="codegraph-db", daemon=True)
+        self._thread = threading.Thread(target=self._worker, name="org-code-graph-db", daemon=True)
         self._thread.start()
         try:
             self._ready.result()

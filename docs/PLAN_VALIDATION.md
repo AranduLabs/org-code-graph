@@ -17,14 +17,14 @@ The master plan (`codegraph_master_prompt.md`) holds, with the adjustments below
 | # | Plan said | Reality | Decision |
 |---|-----------|---------|----------|
 | 1 | `threading.RLock` around a shared connection | A connection is bound to the thread that opened it (`ProgrammingError: WrongThread`) and a **second connection in the same process fails with `storage locked`** | `db/client.py` runs a single **DB worker thread** that owns the only connection; callers submit work through a queue (sync + async-friendly). |
-| 2 | Local `.rl` file | A `.rl` file is exclusive: no other process can even read while a writer (e.g. `serve`/`watch`) holds it. A **directory store** allows `read_only=True` readers from other processes alongside the writer | Default DB path is a directory store (`.codegraph/graph`). `.rl` paths still work. Read-only CLI commands fall back to `read_only=True` when the store is locked. |
+| 2 | Local `.rl` file | A `.rl` file is exclusive: no other process can even read while a writer (e.g. `serve`/`watch`) holds it. A **directory store** allows `read_only=True` readers from other processes alongside the writer | Default DB path is a directory store (`.org-code-graph/graph`). `.rl` paths still work. Read-only CLI commands fall back to `read_only=True` when the store is locked. |
 | 3 | `--fields=+nKSz` | No end line without `e` | Use `--fields=+nKSze --extras=-F`. When `end` is missing (e.g. TS), fall back to next-sibling start / start line. Signature missing for TS → derive from `pattern`. |
 | 4 | Ctags per file via temp file | One subprocess per file is slow for orgs | Write a batch of new blobs into a temp dir (keeping extensions) and run ctags once per batch. |
 | 5 | Vector search filtered by repo/language/topic | `WHERE` inside `SEARCH` only allows the index's `WITH [...]` properties; Symbols are deduped across repos, so repo is not a Symbol property | Over-fetch (`k * oversample`) then filter via graph traversal after `SEARCH`. |
 | 6 | `check_branch_overlap` = symbols on non-default branches | Because of SHA dedup, unchanged symbols on a feature branch are the *same* nodes as on `main` → every result would "overlap" | Overlap = symbol reachable from a non-default branch **and not** from the repo's default branch. |
 | 7 | `git clone --mirror` | GitHub mirrors pull `refs/pull/*` (heavy) | `git clone --bare` + fetch refspec `+refs/heads/*:refs/heads/*` with `--prune`. |
 | 8 | Cosine score | Relate returns cosine in 0..1 (0.5 = orthogonal) | Thresholds expressed in Relate's scale; documented in README. |
-| 9 | `ctags` on PATH | macOS ships BSD ctags first on PATH | `ctags` binary resolved via config/`CODEGRAPH_CTAGS`, else first one whose `--version` says "Universal Ctags". |
+| 9 | `ctags` on PATH | macOS ships BSD ctags first on PATH | `ctags` binary resolved via config/`ORG_CODE_GRAPH_CTAGS`, else first one whose `--version` says "Universal Ctags". |
 | 10 | Lists in properties | Lists cannot hold `null` or mixed types | Sanitize properties before writes. |
 
 ## Identity scheme

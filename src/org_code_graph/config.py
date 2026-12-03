@@ -34,8 +34,8 @@ class SourceConfig:
 
 @dataclass
 class Config:
-    db_path: str = ".codegraph/graph"
-    cache_dir: str = ".codegraph"
+    db_path: str = ".org-code-graph/graph"
+    cache_dir: str = ".org-code-graph"
     sync_interval_minutes: float = 15
     max_file_kb: int = 512
     prune_missing_repos: bool = False
@@ -64,7 +64,7 @@ def _expand(value: str) -> str:
 
 
 def load_config(path: str | Path | None = None) -> Config:
-    """Load ``path`` (default ``./org-code-graph.yaml`` if present). Env overrides: CODEGRAPH_DB, CODEGRAPH_CACHE."""
+    """Load ``path`` (default ``./org-code-graph.yaml`` if present). Env overrides: ORG_CODE_GRAPH_DB, ORG_CODE_GRAPH_CACHE."""
     p = Path(path) if path else Path(DEFAULT_CONFIG_FILE)
     raw: dict[str, Any] = {}
     if p.exists():
@@ -81,8 +81,8 @@ def load_config(path: str | Path | None = None) -> Config:
     sync = raw.get("sync") or {}
     emb = raw.get("embeddings") or {}
     cfg = Config(
-        db_path=rel(os.environ.get("CODEGRAPH_DB") or db.get("path") or ".codegraph/graph"),
-        cache_dir=rel(os.environ.get("CODEGRAPH_CACHE") or raw.get("cache_dir") or ".codegraph"),
+        db_path=rel(os.environ.get("ORG_CODE_GRAPH_DB") or db.get("path") or ".org-code-graph/graph"),
+        cache_dir=rel(os.environ.get("ORG_CODE_GRAPH_CACHE") or raw.get("cache_dir") or ".org-code-graph"),
         sync_interval_minutes=parse_interval(sync.get("interval_minutes", sync.get("interval", 15))) or 15,
         max_file_kb=int(sync.get("max_file_kb", 512)),
         prune_missing_repos=bool(sync.get("prune_missing_repos", False)),
@@ -107,12 +107,12 @@ def load_config(path: str | Path | None = None) -> Config:
 
 
 EXAMPLE_CONFIG = """\
-# CodeGraph configuration
+# org-code-graph configuration
 database:
   # Directory store (lets read-only CLI commands run while `serve`/`watch` hold the writer).
   # A single-file `.rl` path also works but is exclusive to one process.
-  path: .codegraph/graph
-cache_dir: .codegraph          # bare mirrors live in <cache_dir>/repos
+  path: .org-code-graph/graph
+cache_dir: .org-code-graph          # bare mirrors live in <cache_dir>/repos
 
 embeddings:
   backend: fastembed           # fastembed (BAAI/bge-small-en-v1.5, 384 dims) | hash (offline demo)

@@ -95,8 +95,8 @@ def main(target: str) -> None:
     web.checkout("main")
 
     (root / "org-code-graph.yaml").write_text("""\
-database: {path: .codegraph/graph}
-cache_dir: .codegraph
+database: {path: .org-code-graph/graph}
+cache_dir: .org-code-graph
 sources:
   - provider: local
     repos: [repos/payments, repos/web]

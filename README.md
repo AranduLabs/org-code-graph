@@ -1,8 +1,8 @@
-# CodeGraph
+# org-code-graph
 
 **Multi-repo, multi-branch code intelligence for developers (CLI) and AI coding agents (MCP), built on [Relate](https://relatedb.ai/).**
 
-CodeGraph mirrors every repository of your GitHub orgs / GitLab groups, indexes **all active branches** (not just `main`),
+org-code-graph mirrors every repository of your GitHub orgs / GitLab groups, indexes **all active branches** (not just `main`),
 extracts functions, classes and methods with signatures and docstrings (Universal Ctags), embeds them locally
 (fastembed, `BAAI/bge-small-en-v1.5`) and stores graph + vector + full-text indexes in a local Relate store.
 
@@ -54,8 +54,8 @@ org-code-graph sync
 `org-code-graph.yaml` (see [`org-code-graph.example.yaml`](org-code-graph.example.yaml)):
 
 ```yaml
-database: {path: .codegraph/graph}   # Relate directory store
-cache_dir: .codegraph                # bare mirrors + embedding model
+database: {path: .org-code-graph/graph}   # Relate directory store
+cache_dir: .org-code-graph                # bare mirrors + embedding model
 sync: {interval_minutes: 15}
 sources:
   - {provider: github, org: my-org, token_env: GITHUB_TOKEN, exclude: ["*-archive"]}

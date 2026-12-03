@@ -1,4 +1,4 @@
-"""CodeGraph developer CLI."""
+"""org-code-graph developer CLI."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from org_code_graph.db import queries
 from org_code_graph.sync.engine import SyncReport
 from org_code_graph.sync.scheduler import PeriodicSync
 
-app = typer.Typer(help="CodeGraph — multi-repo, multi-branch code intelligence on Relate.",
+app = typer.Typer(help="org-code-graph — multi-repo, multi-branch code intelligence on Relate.",
                   no_args_is_help=True, add_completion=False)
 console = Console()
 err = Console(stderr=True)
@@ -243,7 +243,7 @@ def status(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
     if as_json:
         print(json.dumps(st, default=str))
         return
-    table = Table(title=f"CodeGraph · {cfg.db_path}", show_header=False)
+    table = Table(title=f"org-code-graph · {cfg.db_path}", show_header=False)
     for label, key in [("organizations", "Organization"), ("repositories", "Repository"), ("branches", "Branch"),
                        ("file blobs", "FileBlob"), ("symbols", "Symbol"), ("languages", "ProgrammingLanguage"),
                        ("topics", "Topic"), ("last sync", "last_synced_at")]:

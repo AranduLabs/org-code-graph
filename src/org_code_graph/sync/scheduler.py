@@ -35,7 +35,7 @@ class PeriodicSync:
         self._thread: threading.Thread | None = None
 
     def start(self) -> "PeriodicSync":
-        self._thread = threading.Thread(target=self._loop, name="codegraph-sync", daemon=True)
+        self._thread = threading.Thread(target=self._loop, name="org-code-graph-sync", daemon=True)
         self._thread.start()
         return self
 

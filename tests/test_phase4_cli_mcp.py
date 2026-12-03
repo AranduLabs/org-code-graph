@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from org_code_graph.app import assert_read_only_cypher, open_app
 from org_code_graph.cli.main import app as cli
 from org_code_graph.config import load_config
-from org_code_graph.mcp.server import CodeGraphTools, build_server
+from org_code_graph.mcp.server import OrgCodeGraphTools, build_server
 from tests.fixtures.gitrepo import TempRepo
 
 runner = CliRunner()
@@ -108,7 +108,7 @@ def test_cli_adhoc_source(tmp_path, workspace):
 @pytest.fixture
 def tools(seeded):
     a = open_app(load_config(seeded))
-    yield CodeGraphTools(a)
+    yield OrgCodeGraphTools(a)
     a.close()
 
 

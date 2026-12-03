@@ -74,7 +74,7 @@ class CtagsNotFound(RuntimeError):
 @functools.lru_cache(maxsize=None)
 def find_ctags(explicit: str | None = None) -> str:
     """Return a Universal Ctags binary (macOS ships BSD ctags first on PATH)."""
-    candidates = [explicit, os.environ.get("CODEGRAPH_CTAGS"), shutil.which("ctags"),
+    candidates = [explicit, os.environ.get("ORG_CODE_GRAPH_CTAGS"), shutil.which("ctags"),
                   shutil.which("universal-ctags"), "/opt/homebrew/bin/ctags", "/usr/local/bin/ctags"]
     for c in candidates:
         if not c or not Path(c).exists():
@@ -96,7 +96,7 @@ def parse_files(files: list[tuple[str, bytes]], ctags: str | None = None) -> lis
     if not files:
         return []
     binary = find_ctags(ctags)
-    with tempfile.TemporaryDirectory(prefix="codegraph-ctags-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="org-code-graph-ctags-") as tmp:
         rel_paths: list[str] = []
         for i, (name, content) in enumerate(files):
             rel = f"{i}/{PurePosixPath(name).name or 'file'}"

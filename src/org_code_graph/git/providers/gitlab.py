@@ -19,7 +19,7 @@ class GitLabProvider(Provider):
         self.token = token
         self.base_url = (base_url or DEFAULT_BASE).rstrip("/")
         self.api = f"{self.base_url}/api/v4"
-        headers = {"User-Agent": "codegraph"}
+        headers = {"User-Agent": "org-code-graph"}
         if token:
             headers["PRIVATE-TOKEN"] = token
         self.client = client or httpx.Client(headers=headers, timeout=30,
