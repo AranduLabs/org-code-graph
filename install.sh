@@ -134,7 +134,7 @@ install_uv
 install_cli
 
 step "Checking the installation"
-doctor_args=(doctor)
+doctor_args=(doctor --download-grammars)  # tree-sitter grammars for call extraction (python, typescript, go, java, ...)
 [ "$WITH_MODEL" = 1 ] && doctor_args+=(--download-model)
 org-code-graph "${doctor_args[@]}" || warn "doctor reported problems (see above)"
 

@@ -163,6 +163,39 @@ class App:
         out["source"] = "\n".join(lines[first - 1 : last])
         return out
 
+    def trace_calls(self, symbol_id: str | None = None, repo: str | None = None, path: str | None = None,
+                    name: str | None = None, branch: str | None = None, direction: str = "callees",
+                    depth: int = 1, max_nodes: int = 60) -> dict[str, Any]:
+        """Callees and/or callers of one symbol on one branch (default branch unless ``branch``), resolved by
+        name at query time. Look up by ``symbol_id`` or ``repo`` + ``path`` + ``name``. ``{"error": ...}`` on failure.
+        """
+        if direction not in queries.CALL_DIRECTIONS:
+            return {"error": f"direction must be one of {', '.join(queries.CALL_DIRECTIONS)}"}
+        if not symbol_id:
+            if not (repo and path and name):
+                return {"error": "pass a symbol id, or repo + path + name"}
+            symbol_id = queries.find_symbol_id(self.db, repo, path, name, branch=branch)
+            if symbol_id is None:
+                where = f"{repo}:{path}" + (f" on branch {branch}" if branch else "")
+                return {"error": f"no symbol named {name!r} in {where}"}
+        locs = [r for r in queries.symbol_locations(self.db, symbol_id) if r["repo"]]
+        if repo:
+            locs = [r for r in locs if repo in (r["repo_id"], r["repo"], r["repo"].split("/")[-1])] or locs
+        if branch:
+            locs = [r for r in locs if r["branch"] == branch]
+        if not locs:
+            where = f" on branch {branch}" if branch else ""
+            return {"error": f"symbol not found{where}: {symbol_id} (ids change when the file changes: search again)"}
+        loc = locs[0]  # default branch first
+        out = queries.trace_calls(self.db, symbol_id, f"{loc['repo_id']}@{loc['branch']}", direction=direction,
+                                  depth=depth, max_nodes=max_nodes)
+        if out is None:
+            return {"error": f"symbol not found on {loc['repo']}@{loc['branch']}: {symbol_id}"}
+        out = {"repo": loc["repo"], "branch": loc["branch"], **out}
+        if self.index_version < 3:
+            out["warning"] = "this index has no call data: run `org-code-graph sync --reindex`"
+        return out
+
 
 def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:
     model = cfg.embedding_model if cfg.embedding_backend != "hash" else "hash"
@@ -170,8 +203,14 @@ def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:
 
 
 def index_outdated_message(version: int) -> str:
-    return (f"the index was built with parser version {version} (current: {INDEX_VERSION}); some symbols are stale "
-            "(e.g. import aliases indexed as symbols): run `org-code-graph sync --reindex`")
+    missing = []
+    if version < 2:
+        missing.append("import aliases are indexed as symbols")
+    if version < 3:
+        missing.append("call relationships (trace_calls) are missing")
+    detail = f" ({'; '.join(missing)})" if missing else ""
+    return (f"the index was built with parser version {version} (current: {INDEX_VERSION}){detail}: "
+            "run `org-code-graph sync --reindex`")
 
 
 def open_app(cfg: Config, read_only: bool = False, fallback_read_only: bool = True,

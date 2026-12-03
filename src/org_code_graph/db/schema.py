@@ -32,6 +32,8 @@ def schema_statements(dim: int = EMBEDDING_DIM) -> list[str]:
         f"CREATE FULLTEXT INDEX {FULLTEXT_INDEX} IF NOT EXISTS FOR (s:Symbol) "
         f"ON EACH [s.name, s.description]"
     )
+    # range index: call resolution looks symbols up by plain name (trace_calls)
+    stmts.append("CREATE INDEX symbol_name IF NOT EXISTS FOR (s:Symbol) ON (s.name)")
     return stmts
 
 

@@ -184,7 +184,7 @@ def test_mcp_stdio_end_to_end(seeded):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 res = await session.call_tool("find_similar_implementations",
-                                              {"query": "retry failed payment", "top_k": 2})
+                                              {"query": "retry failed payment", "top_k": 2, "format": "json"})
                 return json.loads(res.content[0].text)
 
     out = anyio.run(go)

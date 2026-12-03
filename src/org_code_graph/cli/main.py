@@ -277,6 +277,39 @@ def show(symbol_id: Optional[str] = typer.Argument(None, help="Symbol id (the `i
         err.print(f"[yellow]{out['truncated']}[/yellow]")
 
 
+@app.command(epilog="Examples: org-code-graph calls '<id>' --callers --depth 2  ·  "
+                    "org-code-graph calls --repo pallets/flask --path src/flask/sansio/scaffold.py --name Scaffold.route")
+def calls(symbol_id: Optional[str] = typer.Argument(None, help="Symbol id (the `id` of search/overlap/show results)"),
+          config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+          repo: Optional[str] = typer.Option(None, help="Repository (with --path and --name instead of an id)"),
+          path: Optional[str] = typer.Option(None, help="File path inside the repository"),
+          name: Optional[str] = typer.Option(None, help="Symbol name, qualified (Class.method) or plain"),
+          branch: Optional[str] = typer.Option(None, help="Branch to resolve calls on (default branch)"),
+          callers: bool = typer.Option(False, "--callers", help="Who calls it"),
+          callees: bool = typer.Option(False, "--callees", help="What it calls (default)"),
+          depth: int = typer.Option(1, "--depth", "-d", min=1, max=3, help="Hops (1-3)"),
+          max_nodes: int = typer.Option(60, help="Cap on expanded nodes"),
+          as_json: bool = typer.Option(False, "--json")) -> None:
+    """Call tree of one symbol: what it calls (--callees, default) and/or who calls it (--callers)."""
+    from org_code_graph.mcp.render import render_calls
+
+    if not symbol_id and not (repo and path and name):
+        err.print("[red]pass a symbol id, or --repo, --path and --name[/red]")
+        raise typer.Exit(2)
+    direction = "both" if callers and callees else "callers" if callers else "callees"
+    with _open(_cfg(config, db)) as a:
+        out = a.trace_calls(symbol_id, repo=repo, path=path, name=name, branch=branch, direction=direction,
+                            depth=depth, max_nodes=max_nodes)
+    if as_json:
+        print(json.dumps(out, default=str, indent=1))
+    elif "error" in out:
+        err.print(f"[red]{out['error']}[/red]")
+    else:
+        print(render_calls(out))
+    if "error" in out:
+        raise typer.Exit(1)
+
+
 @app.command()
 def repos(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt, language: Optional[str] = None,
           topic: Optional[str] = None, as_json: bool = typer.Option(False, "--json")) -> None:
@@ -382,8 +415,11 @@ def viz(view: str = typer.Argument("org", help="Preset view (see --list)"),
 @app.command()
 def doctor(config: Optional[Path] = ConfigOpt,
            download_model: bool = typer.Option(False, "--download-model",
-                                               help="Download/verify the embedding model now")) -> None:
-    """Check the installation (git, Universal Ctags, config, database, embedding model)."""
+                                               help="Download/verify the embedding model now"),
+           download_grammars: bool = typer.Option(False, "--download-grammars",
+                                                  help="Download the tree-sitter grammars used for call "
+                                                       "extraction now (otherwise fetched on first use)")) -> None:
+    """Check the installation (git, Universal Ctags, tree-sitter grammars, config, database, embedding model)."""
     import platform
     import shutil
     import subprocess
@@ -409,6 +445,16 @@ def doctor(config: Optional[Path] = ConfigOpt,
         row("universal-ctags", True, ctags)
     except CtagsNotFound as e:
         row("universal-ctags", False, str(e))
+    from org_code_graph.parsing.calls import GRAMMARS, available_grammars, download_grammars
+
+    if download_grammars:
+        with console.status("downloading tree-sitter grammars…"):
+            download_grammars()
+    cached = available_grammars()
+    missing = [g for g in GRAMMARS if g not in cached]
+    row("tree-sitter grammars", not missing, f"{len(cached)}/{len(GRAMMARS)} cached" +
+        (f"; missing {', '.join(missing)} (fetched on first use; `doctor --download-grammars`)" if missing else ""),
+        required=False)
     row("config", cfg.path is not None, str(cfg.path) if cfg.path else "no org-code-graph.yaml here "
         "(run `org-code-graph init`)", required=False)
     row("sources", bool(cfg.sources), f"{len(cfg.sources)} configured", required=False)

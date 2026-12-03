@@ -413,16 +413,173 @@ def symbol_locations(db: GraphDB, symbol_id: str) -> list[dict[str, Any]]:
 def find_symbol_id(db: GraphDB, repo: str, path: str, name: str, branch: str | None = None) -> str | None:
     """Id of the symbol named ``name`` (qualified, e.g. ``Flask.route``, or plain) in ``repo``:``path``.
 
-    Prefers an exact qualified-name match and the default branch (or ``branch`` when given).
+    Prefers an exact qualified-name match, the default branch (or ``branch`` when given) and the longest
+    definition (the implementation rather than ``@overload`` stubs or a property's setter).
     """
     rows = db.query("""
         MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol)
         WHERE (r.id = $repo OR r.full_name = $repo OR r.name = $repo) AND c.path = $path
           AND (s.qualified_name = $name OR s.name = $name) AND ($branch IS NULL OR b.name = $branch)
-        RETURN s.id AS id, s.qualified_name = $name AS exact, b.is_default AS is_default, s.start_line AS line
-        ORDER BY exact DESC, is_default DESC, line LIMIT 1
+        RETURN s.id AS id, s.qualified_name = $name AS exact, b.is_default AS is_default, s.start_line AS line,
+               s.end_line - s.start_line AS span
+        ORDER BY exact DESC, is_default DESC, span DESC, line LIMIT 1
     """, {"repo": repo, "path": path.lstrip("/"), "name": name, "branch": branch})
     return rows[0]["id"] if rows else None
+
+
+# -- call graph (resolved at query time) -------------------------------------------------
+# Symbols are shared by blob across branches and repositories, so CALLS edges cannot be materialized:
+# each Symbol stores the plain names it calls (``calls``) and they are resolved against the definitions
+# of one branch when asked.
+CALL_DIRECTIONS = ("callees", "callers", "both")
+MAX_CALL_DEPTH = 3
+MAX_CANDIDATES = 5
+_NOT_CALLABLE = {"module", "namespace", "impl"}
+
+_NODE_RETURN = ("s.id AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
+                "s.start_line AS start_line, s.end_line AS end_line, c.path AS path")
+
+
+def _dedupe_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per symbol id (a blob present at two paths of the branch keeps its first path)."""
+    out: dict[str, dict[str, Any]] = {}
+    for r in sorted(rows, key=lambda r: (r["path"] or "", r["start_line"] or 0)):
+        out.setdefault(r["id"], r)
+    return list(out.values())
+
+
+def branch_symbol(db: GraphDB, branch_id: str, symbol_id: str) -> dict[str, Any] | None:
+    rows = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol {id:$id}) "
+                    f"RETURN {_NODE_RETURN}, s.signature AS signature, s.calls AS calls ORDER BY path LIMIT 1",
+                    {"b": branch_id, "id": symbol_id})
+    return rows[0] if rows else None
+
+
+def branch_definitions(db: GraphDB, branch_id: str, names: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+    """Callable symbols of a branch whose plain name is in ``names``, grouped by name."""
+    names = sorted(set(names))
+    out: dict[str, list[dict[str, Any]]] = {}
+    for chunk in _chunks(names, 1000):
+        rows = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol) "
+                        f"WHERE s.name IN $names RETURN {_NODE_RETURN}, s.calls AS calls",
+                        {"b": branch_id, "names": chunk})
+        for r in _dedupe_rows(rows):
+            if r["kind"] not in _NOT_CALLABLE:
+                out.setdefault(r["name"], []).append(r)
+    return out
+
+
+def branch_callers(db: GraphDB, branch_id: str, names: Iterable[str]) -> list[dict[str, Any]]:
+    """Symbols of a branch that call any of ``names``; ``hits`` lists which."""
+    names = sorted(set(names))
+    if not names:
+        return []
+    rows = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol) "
+                    "WHERE any(n IN $names WHERE n IN s.calls) "
+                    f"RETURN {_NODE_RETURN}, [n IN s.calls WHERE n IN $names] AS hits",
+                    {"b": branch_id, "names": names})
+    return _dedupe_rows(rows)
+
+
+def _node(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: row.get(k) for k in ("id", "name", "qualified_name", "kind", "path", "start_line", "end_line")}
+
+
+def _resolve(name: str, from_path: str, defs: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Definitions a call to ``name`` from ``from_path`` may target: the same file's if any, else the branch's."""
+    cands = defs.get(name, [])
+    local = [d for d in cands if d["path"] == from_path]
+    return local or cands
+
+
+def trace_calls(db: GraphDB, symbol_id: str, branch_id: str, direction: str = "callees", depth: int = 1,
+                max_nodes: int = 60) -> dict[str, Any] | None:
+    """Call tree of one symbol on one branch, resolved by name.
+
+    ``callees``: for every name the symbol calls, the branch's definitions with that name (same file first);
+    names defined more than once get ``ambiguous`` (the number of candidates, at most MAX_CANDIDATES listed),
+    names defined nowhere on the branch are listed in ``external`` (stdlib, third party, builtins).
+    ``callers``: symbols of the branch whose calls include the symbol's name, except those whose own file
+    defines another symbol with that name (the call resolves there). ``depth`` 1..3 repeats the hop for the
+    nodes found; a node already in the tree is listed again with ``seen`` and not expanded. At most
+    ``max_nodes`` nodes are expanded (``truncated`` when the cap cut the tree).
+    Returns None when the symbol is not on the branch.
+    """
+    if direction not in CALL_DIRECTIONS:
+        raise ValueError(f"direction must be one of {', '.join(CALL_DIRECTIONS)}")
+    depth = max(1, min(int(depth), MAX_CALL_DEPTH))
+    root_row = branch_symbol(db, branch_id, symbol_id)
+    if root_row is None:
+        return None
+    root = {**_node(root_row), "signature": root_row.get("signature")}
+    state = {"count": 1, "truncated": False}
+
+    def add_child(parent_list: list, row: dict[str, Any], seen: set[str], extra: dict[str, Any]) -> dict | None:
+        child = {**_node(row), **extra}
+        parent_list.append(child)
+        if row["id"] in seen:
+            child["seen"] = True
+            return None
+        if state["count"] >= max_nodes:
+            state["truncated"] = True
+            child["not_expanded"] = True
+            return None
+        seen.add(row["id"])
+        state["count"] += 1
+        return child
+
+    if direction in ("callees", "both"):
+        seen = {root["id"]}
+        frontier = [(root, root_row.get("calls") or [])]
+        for _ in range(depth):
+            defs = branch_definitions(db, branch_id, {n for _, calls in frontier for n in calls})
+            nxt = []
+            for node, calls in frontier:
+                node["callees"], external = [], []
+                for name in calls:
+                    cands = _resolve(name, node["path"], defs)
+                    if not cands:
+                        external.append(name)
+                        continue
+                    extra = {"ambiguous": len(cands)} if len(cands) > 1 else {}
+                    for row in cands[:MAX_CANDIDATES]:
+                        child = add_child(node["callees"], row, seen, extra)
+                        if child is not None:
+                            nxt.append((child, row.get("calls") or []))
+                if external:
+                    node["external"] = external
+            frontier = nxt
+            if not frontier:
+                break
+
+    if direction in ("callers", "both"):
+        seen = {root["id"]}
+        frontier = [root]
+        for _ in range(depth):
+            names = {n["name"] for n in frontier}
+            rows = branch_callers(db, branch_id, names)
+            defs = branch_definitions(db, branch_id, names)
+            nxt = []
+            for node in frontier:
+                node["callers"] = []
+                for row in rows:
+                    if node["name"] not in row["hits"]:
+                        continue
+                    cands = _resolve(node["name"], row["path"], defs)
+                    if node["id"] not in {c["id"] for c in cands}:
+                        continue  # the caller's file defines its own symbol with that name
+                    extra = {"ambiguous": len(cands)} if len(cands) > 1 else {}
+                    child = add_child(node["callers"], row, seen, extra)
+                    if child is not None:
+                        nxt.append(child)
+            frontier = nxt
+            if not frontier:
+                break
+
+    out: dict[str, Any] = {"direction": direction, "depth": depth, "root": root, "nodes": state["count"]}
+    if state["truncated"]:
+        out["truncated"] = True
+    return out
 
 
 def stats(db: GraphDB) -> dict[str, Any]:

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from org_code_graph.db import queries
 from org_code_graph.db.client import GraphDB
+from org_code_graph.parsing.calls import extract_calls
 from org_code_graph.parsing.ctags import ParsedFile, ParsedSymbol, parse_files
 from org_code_graph.parsing.embeddings import Embedder
 
@@ -16,7 +17,8 @@ from org_code_graph.parsing.embeddings import Embedder
 # `org-code-graph sync --reindex` (blobs are content-addressed, so a normal sync never re-parses them).
 #   1: initial
 #   2: import statements / aliases are no longer indexed as symbols
-INDEX_VERSION = 2
+#   3: Symbol.calls (callee names extracted with tree-sitter)
+INDEX_VERSION = 3
 
 
 @dataclass
@@ -50,6 +52,10 @@ def build_records(blob: BlobInput, parsed: ParsedFile) -> dict:
             "start_line": sym.start_line, "end_line": sym.end_line, "description": sym.description,
             "body_hash": body_hash(lines, sym), "_text": sym.embedding_text(),
         })
+    calls = extract_calls(blob.content, parsed.language, parsed.symbols, blob.path)
+    for rec, names in zip(symbols, calls or []):
+        if names:
+            rec["calls"] = names
     for rec, sym in zip(symbols, parsed.symbols):
         if sym.scope and sym.scope in by_qual and by_qual[sym.scope] != rec["id"]:
             rec["parent_id"] = by_qual[sym.scope]
