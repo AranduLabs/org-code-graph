@@ -1,0 +1,305 @@
+"""Reusable Cypher (Relate dialect): upserts, pruning, vector search, overlap."""
+
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+from codegraph.db.client import GraphDB, Tx
+from codegraph.db.schema import VECTOR_INDEX, FULLTEXT_INDEX
+
+CHUNK = 500
+
+
+def _chunks(items: list, size: int = CHUNK) -> Iterable[list]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+def clean_props(d: dict[str, Any]) -> dict[str, Any]:
+    """Relate rejects null in MERGE patterns and null/mixed lists in properties."""
+    out = {}
+    for k, v in d.items():
+        if v is None:
+            continue
+        if isinstance(v, (list, tuple)):
+            v = [x for x in v if x is not None]
+        out[k] = v
+    return out
+
+
+# -- organizations / repositories / branches -------------------------------------
+def upsert_organization(tx: Tx, org_id: str, name: str, provider: str) -> None:
+    tx.run("MERGE (o:Organization {id:$id}) SET o.name=$name, o.provider=$provider",
+           {"id": org_id, "name": name, "provider": provider})
+
+
+def upsert_repository(tx: Tx, repo: dict[str, Any], org_id: str | None = None) -> None:
+    props = clean_props({k: v for k, v in repo.items() if k != "id"})
+    tx.run("MERGE (r:Repository {id:$id}) SET r += $props", {"id": repo["id"], "props": props})
+    if org_id:
+        tx.run("MATCH (o:Organization {id:$o}), (r:Repository {id:$r}) MERGE (o)-[:OWNS]->(r)",
+               {"o": org_id, "r": repo["id"]})
+
+
+def set_repo_languages(tx: Tx, repo_id: str, languages: list[dict[str, Any]]) -> None:
+    """languages: [{name, percentage (0-100), bytes?}] — replaces previous links."""
+    tx.run("MATCH (r:Repository {id:$r})-[u:USES_LANGUAGE]->() DELETE u", {"r": repo_id})
+    rows = [clean_props({"name": l["name"], "percentage": float(l.get("percentage", 0)),
+                         "bytes": l.get("bytes")}) for l in languages if l.get("name")]
+    if rows:
+        tx.run("MATCH (r:Repository {id:$r}) UNWIND $rows AS l "
+               "MERGE (p:ProgrammingLanguage {name:l.name}) "
+               "CREATE (r)-[u:USES_LANGUAGE]->(p) SET u.percentage=l.percentage, u.bytes=l.bytes",
+               {"r": repo_id, "rows": rows})
+
+
+def set_repo_topics(tx: Tx, repo_id: str, topics: list[str], source: str = "provider") -> None:
+    """Replace topics of one ``source`` ("provider" | "inferred")."""
+    tx.run("MATCH (r:Repository {id:$r})-[h:HAS_TOPIC]->() WHERE h.source=$s DELETE h",
+           {"r": repo_id, "s": source})
+    names = sorted({t.strip().lower() for t in topics if t and t.strip()})
+    if names:
+        tx.run("MATCH (r:Repository {id:$r}) UNWIND $names AS n MERGE (t:Topic {name:n}) "
+               "MERGE (r)-[h:HAS_TOPIC]->(t) SET h.source = coalesce(h.source, $s)",
+               {"r": repo_id, "names": names, "s": source})
+
+
+def get_branches(db: GraphDB, repo_id: str) -> dict[str, dict[str, Any]]:
+    rows = db.query("MATCH (:Repository {id:$r})-[:HAS_BRANCH]->(b:Branch) "
+                    "RETURN b.id AS id, b.name AS name, b.commit_sha AS commit_sha, b.is_default AS is_default",
+                    {"r": repo_id})
+    return {r["name"]: r for r in rows}
+
+
+def upsert_branch(tx: Tx, repo_id: str, branch: dict[str, Any]) -> str:
+    branch_id = f"{repo_id}@{branch['name']}"
+    props = clean_props({k: v for k, v in branch.items() if k != "id"})
+    tx.run("MATCH (r:Repository {id:$r}) MERGE (b:Branch {id:$id}) SET b += $props "
+           "MERGE (r)-[:HAS_BRANCH]->(b)", {"r": repo_id, "id": branch_id, "props": props})
+    return branch_id
+
+
+def set_branch_files(tx: Tx, branch_id: str, files: list[dict[str, str]]) -> None:
+    """files: [{path, sha}] — the blobs must already exist. Replaces the file set."""
+    tx.run("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->() DELETE c", {"b": branch_id})
+    for chunk in _chunks(files, 2000):
+        tx.run("MATCH (b:Branch {id:$b}) UNWIND $files AS f MATCH (blob:FileBlob {sha:f.sha}) "
+               "CREATE (b)-[:CONTAINS_FILE {path:f.path}]->(blob)", {"b": branch_id, "files": chunk})
+
+
+def delete_branch(tx: Tx, branch_id: str) -> None:
+    tx.run("MATCH (b:Branch {id:$b}) DETACH DELETE b", {"b": branch_id})
+
+
+def prune_orphans(tx: Tx) -> dict[str, int]:
+    """Delete FileBlobs no branch references, and their Symbols."""
+    syms = tx.run("MATCH (f:FileBlob)-[:DEFINES]->(s:Symbol) "
+                  "WHERE NOT EXISTS { MATCH (:Branch)-[:CONTAINS_FILE]->(f) } "
+                  "DETACH DELETE s RETURN count(*) AS n")
+    blobs = tx.run("MATCH (f:FileBlob) WHERE NOT EXISTS { MATCH (:Branch)-[:CONTAINS_FILE]->(f) } "
+                   "DETACH DELETE f RETURN count(*) AS n")
+    return {"symbols": syms[0]["n"] if syms else 0, "blobs": blobs[0]["n"] if blobs else 0}
+
+
+# -- blobs / symbols ---------------------------------------------------------------
+def existing_blob_shas(db: GraphDB, shas: Iterable[str]) -> set[str]:
+    found: set[str] = set()
+    shas = list(set(shas))
+    for chunk in _chunks(shas, 5000):
+        rows = db.query("UNWIND $shas AS s MATCH (f:FileBlob {sha:s}) RETURN f.sha AS sha", {"shas": chunk})
+        found.update(r["sha"] for r in rows)
+    return found
+
+
+def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]]) -> int:
+    """blobs: [{sha, language, symbols: [{id, name, kind, ..., embedding, parent_id?}]}].
+
+    Returns the number of symbols written.
+    """
+    if not blobs:
+        return 0
+    tx.run("UNWIND $blobs AS b MERGE (f:FileBlob {sha:b.sha}) SET f += b.props",
+           {"blobs": [{"sha": b["sha"], "props": clean_props({"language": b.get("language")})} for b in blobs]})
+    langs = [{"sha": b["sha"], "language": b["language"]} for b in blobs if b.get("language")]
+    for chunk in _chunks(langs):
+        tx.run("UNWIND $rows AS r MATCH (f:FileBlob {sha:r.sha}) "
+               "MERGE (l:ProgrammingLanguage {name:r.language}) MERGE (f)-[:WRITTEN_IN]->(l)", {"rows": chunk})
+    syms, children = [], []
+    for b in blobs:
+        for s in b.get("symbols", []):
+            props = clean_props({k: v for k, v in s.items() if k not in {"id", "parent_id"}})
+            syms.append({"id": s["id"], "blob": b["sha"], "props": props})
+            if s.get("parent_id"):
+                children.append({"child": s["id"], "parent": s["parent_id"]})
+    for chunk in _chunks(syms, 200):
+        tx.run("UNWIND $rows AS r MATCH (f:FileBlob {sha:r.blob}) MERGE (s:Symbol {id:r.id}) "
+               "SET s += r.props MERGE (f)-[:DEFINES]->(s)", {"rows": chunk})
+    for chunk in _chunks(children):
+        tx.run("UNWIND $rows AS r MATCH (c:Symbol {id:r.child}), (p:Symbol {id:r.parent}) "
+               "MERGE (c)-[:CHILD_OF]->(p)", {"rows": chunk})
+    return len(syms)
+
+
+# -- search ------------------------------------------------------------------------
+_SEARCH_FILTERS = """
+MATCH (f:FileBlob)-[:DEFINES]->(s)
+MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(f)
+WHERE ($repo IS NULL OR r.id = $repo OR r.full_name = $repo OR r.name = $repo)
+  AND ($language IS NULL OR toLower(f.language) = toLower($language))
+  AND ($topic IS NULL OR EXISTS { MATCH (r)-[:HAS_TOPIC]->(t:Topic) WHERE t.name = toLower($topic) })
+"""
+
+_RETURN = """
+RETURN s.id AS id, s.name AS name, s.kind AS kind, s.signature AS signature, s.scope AS scope,
+       s.qualified_name AS qualified_name, s.description AS description,
+       s.start_line AS start_line, s.end_line AS end_line, f.language AS language, score,
+       r.full_name AS repo, b.name AS branch, b.is_default AS is_default, b.author AS author,
+       b.updated_at AS updated_at, b.commit_sha AS commit_sha, c.path AS path
+"""
+
+
+def _filter_params(repo, language, topic) -> dict[str, Any]:
+    return {"repo": repo, "language": language, "topic": topic}
+
+
+def _group(rows: list[dict[str, Any]], top_k: int) -> list[dict[str, Any]]:
+    """Collapse per-branch rows into one hit per (symbol, repo)."""
+    hits: dict[tuple, dict[str, Any]] = {}
+    for r in rows:
+        key = (r["id"], r["repo"])
+        hit = hits.get(key)
+        if hit is None:
+            hit = {k: r[k] for k in ("id", "name", "kind", "signature", "scope", "qualified_name",
+                                     "description", "start_line", "end_line", "language", "repo")}
+            hit["score"] = round(float(r["score"]), 4)
+            hit["locations"] = []
+            hits[key] = hit
+        hit["locations"].append({k: r.get(k) for k in ("branch", "path", "is_default", "author",
+                                                       "updated_at", "commit_sha")}
+                                | ({"status": r["status"]} if "status" in r else {}))
+    ordered = sorted(hits.values(), key=lambda h: -h["score"])
+    for h in ordered:
+        h["locations"].sort(key=lambda l: (not l["is_default"], l["branch"] or ""))
+    return ordered[:top_k]
+
+
+def find_similar_implementations(db: GraphDB, vector: list[float], top_k: int = 10, repo: str | None = None,
+                                 language: str | None = None, topic: str | None = None,
+                                 include_feature_branches: bool = True, branches: str | None = None,
+                                 oversample: int = 8) -> list[dict[str, Any]]:
+    """Vector search over Symbols, filtered through the graph.
+
+    ``branches``: "all" | "main" (default branches only) | "non-default".
+    """
+    if branches is None:
+        branches = "all" if include_feature_branches else "main"
+    q = (f"MATCH (s:Symbol) SEARCH s IN (VECTOR INDEX {VECTOR_INDEX} FOR $v LIMIT $k) SCORE AS score "
+         f"WITH s, score {_SEARCH_FILTERS}"
+         "  AND ($branches = 'all' OR ($branches = 'main' AND b.is_default) "
+         "       OR ($branches = 'non-default' AND NOT b.is_default)) "
+         f"{_RETURN} ORDER BY score DESC")
+    params = {"v": vector, "k": max(top_k * oversample, 50), "branches": branches,
+              **_filter_params(repo, language, topic)}
+    return _group(db.query(q, params), top_k)
+
+
+def check_branch_overlap(db: GraphDB, vector: list[float], top_k: int = 10, repo: str | None = None,
+                         language: str | None = None, topic: str | None = None,
+                         min_score: float = 0.0, oversample: int = 10) -> list[dict[str, Any]]:
+    """Symbols that exist on a non-default branch but not (identically) on the repo's default branch.
+
+    ``status`` is "modified" when the default branch has a symbol with the same qualified name
+    but a different body, else "new".
+    """
+    q = (f"MATCH (s:Symbol) SEARCH s IN (VECTOR INDEX {VECTOR_INDEX} FOR $v LIMIT $k) SCORE AS score "
+         f"WITH s, score WHERE score >= $min_score {_SEARCH_FILTERS}"
+         "  AND NOT b.is_default "
+         "  AND NOT EXISTS { MATCH (r)-[:HAS_BRANCH]->(d:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s2:Symbol) "
+         "                   WHERE d.is_default AND s2.body_hash = s.body_hash } "
+         "WITH s, score, f, r, b, c, "
+         "     CASE WHEN EXISTS { MATCH (r)-[:HAS_BRANCH]->(d:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s3:Symbol) "
+         "                        WHERE d.is_default AND s3.qualified_name = s.qualified_name AND s3.kind = s.kind } "
+         "          THEN 'modified' ELSE 'new' END AS status "
+         f"{_RETURN}, status ORDER BY score DESC")
+    params = {"v": vector, "k": max(top_k * oversample, 50), "min_score": min_score,
+              **_filter_params(repo, language, topic)}
+    return _group(db.query(q, params), top_k)
+
+
+def fulltext_search(db: GraphDB, text: str, top_k: int = 10) -> list[dict[str, Any]]:
+    q = (f"MATCH (s:Symbol) SEARCH s IN (FULLTEXT INDEX {FULLTEXT_INDEX} FOR $q LIMIT $k) SCORE AS score "
+         "MATCH (f:FileBlob)-[:DEFINES]->(s) "
+         "MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(f) "
+         f"{_RETURN} ORDER BY score DESC")
+    return _group(db.query(q, {"q": text, "k": top_k * 4}), top_k)
+
+
+# -- discovery -----------------------------------------------------------------------
+def discover_repos(db: GraphDB, language: str | None = None, topic: str | None = None) -> list[dict[str, Any]]:
+    q = """
+    MATCH (r:Repository)
+    WHERE ($language IS NULL OR EXISTS {
+             MATCH (r)-[:USES_LANGUAGE]->(l:ProgrammingLanguage) WHERE toLower(l.name) = toLower($language) }
+           OR EXISTS {
+             MATCH (r)-[:HAS_BRANCH]->(:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:WRITTEN_IN]->(l2:ProgrammingLanguage)
+             WHERE toLower(l2.name) = toLower($language) })
+      AND ($topic IS NULL OR EXISTS { MATCH (r)-[:HAS_TOPIC]->(t:Topic) WHERE t.name = toLower($topic) })
+    OPTIONAL MATCH (o:Organization)-[:OWNS]->(r)
+    OPTIONAL MATCH (r)-[:HAS_BRANCH]->(b:Branch)
+    WITH r, o, count(DISTINCT b) AS branches
+    OPTIONAL MATCH (r)-[u:USES_LANGUAGE]->(l:ProgrammingLanguage)
+    WITH r, o, branches, collect(DISTINCT {name: l.name, percentage: u.percentage}) AS languages
+    OPTIONAL MATCH (r)-[:HAS_TOPIC]->(t:Topic)
+    RETURN r.id AS id, r.full_name AS full_name, r.name AS name, r.url AS url, r.description AS description,
+           r.default_branch AS default_branch, r.last_synced_at AS last_synced_at, o.name AS organization,
+           branches, languages, collect(DISTINCT t.name) AS topics
+    ORDER BY full_name
+    """
+    rows = db.query(q, {"language": language, "topic": topic})
+    for r in rows:
+        r["languages"] = sorted([l for l in r["languages"] if l.get("name")],
+                                key=lambda l: -(l.get("percentage") or 0))
+        r["topics"] = sorted(t for t in r["topics"] if t)
+    return rows
+
+
+def resolve_repo(db: GraphDB, repo: str) -> dict[str, Any] | None:
+    rows = db.query("MATCH (r:Repository) WHERE r.id = $x OR r.full_name = $x OR r.name = $x "
+                    "RETURN r.id AS id, r.full_name AS full_name, r.default_branch AS default_branch "
+                    "ORDER BY r.full_name LIMIT 1", {"x": repo})
+    return rows[0] if rows else None
+
+
+def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None,
+                       max_files: int = 500) -> dict[str, Any] | None:
+    info = resolve_repo(db, repo)
+    if info is None:
+        return None
+    if branch is None:
+        rows = db.query("MATCH (:Repository {id:$r})-[:HAS_BRANCH]->(b:Branch) "
+                        "RETURN b.name AS name ORDER BY b.is_default DESC, b.name LIMIT 1", {"r": info["id"]})
+        branch = rows[0]["name"] if rows else info.get("default_branch")
+    branches = db.query("MATCH (:Repository {id:$r})-[:HAS_BRANCH]->(b:Branch) "
+                        "RETURN b.name AS name, b.is_default AS is_default, b.author AS author, "
+                        "b.updated_at AS updated_at, b.commit_sha AS commit_sha ORDER BY b.name",
+                        {"r": info["id"]})
+    files = db.query("""
+        MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(f:FileBlob)
+        OPTIONAL MATCH (f)-[:DEFINES]->(s:Symbol) WHERE s.scope IS NULL OR s.scope = ''
+        WITH c.path AS path, f.language AS language,
+             collect(CASE WHEN s IS NULL THEN NULL ELSE {name: s.name, kind: s.kind, signature: s.signature,
+                                                         line: s.start_line} END) AS symbols
+        RETURN path, language, symbols ORDER BY path LIMIT $n
+    """, {"b": f"{info['id']}@{branch}", "n": max_files})
+    for f in files:
+        f["symbols"] = sorted([s for s in f["symbols"] if s], key=lambda s: s.get("line") or 0)
+    return {"repo": info["full_name"], "branch": branch, "branches": branches, "files": files}
+
+
+def stats(db: GraphDB) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for label in ("Organization", "Repository", "Branch", "FileBlob", "Symbol", "ProgrammingLanguage", "Topic"):
+        out[label] = db.query(f"MATCH (n:{label}) RETURN count(n) AS n")[0]["n"]
+    rows = db.query("MATCH (r:Repository) RETURN max(r.last_synced_at) AS t")
+    out["last_synced_at"] = rows[0]["t"] if rows else None
+    return out
