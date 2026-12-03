@@ -45,11 +45,14 @@ Requirements: Python 3.11+, git, **Universal Ctags** (`brew install universal-ct
 macOS the BSD `ctags` on PATH is skipped automatically).
 
 ```bash
-uv venv -p 3.11 && uv pip install -e '.[dev]'     # or: pip install -e '.[dev]'
-org-code-graph init                                     # writes org-code-graph.yaml
-export GITHUB_TOKEN=...  GITLAB_TOKEN=...          # read access to the repos (private repos need it)
+git clone git@github.com:AranduLabs/org-code-graph.git && cd org-code-graph
+uv venv -p 3.11 && uv pip install -e '.[dev]'    # or: pip install -e '.[dev]'
+org-code-graph init                              # writes org-code-graph.yaml
+export GITHUB_TOKEN=...  GITLAB_TOKEN=...        # read access to the repos (private repos need it)
 org-code-graph sync
 ```
+
+Without `-c/--config`, every command reads `./org-code-graph.yaml`.
 
 `org-code-graph.yaml` (see [`org-code-graph.example.yaml`](org-code-graph.example.yaml)):
 
@@ -63,6 +66,15 @@ sources:
   - {provider: github, repos: [octocat/Hello-World]}
   - {provider: local, repos: [../some-repo]}   # any git URL / path, no provider API
 ```
+
+Environment overrides:
+
+| Variable | Purpose |
+|---|---|
+| `ORG_CODE_GRAPH_DB` | database path (overrides `database.path`) |
+| `ORG_CODE_GRAPH_CACHE` | cache dir for mirrors and the embedding model (overrides `cache_dir`) |
+| `ORG_CODE_GRAPH_CTAGS` | explicit Universal Ctags binary |
+| `GITHUB_TOKEN` / `GITLAB_TOKEN` | provider tokens (or any name set in `token_env`) |
 
 > **Store format:** the default is a Relate *directory* store, which lets read-only CLI commands (`search`, `overlap`,
 > `status`) run while `serve`/`watch` hold the writer. A single-file `.rl` path also works but locks out every other
@@ -119,9 +131,9 @@ and `check_branch_overlap` with a one-line description of it; reuse or coordinat
 ## 2-minute demo
 
 ```bash
-python scripts/make_demo.py demo                 # 2 repos; Alice & Dave have WIP feature branches
-org-code-graph sync -c demo/org-code-graph.yaml            # ~10s incl. first model download
-org-code-graph sync -c demo/org-code-graph.yaml            # incremental: 4 branches unchanged, 0 blobs
+python scripts/make_demo.py demo                  # 2 repos; Alice & Dave have WIP feature branches
+org-code-graph sync -c demo/org-code-graph.yaml   # ~10s incl. first model download
+org-code-graph sync -c demo/org-code-graph.yaml   # incremental: 4 branches unchanged, 0 blobs
 org-code-graph search "format money as currency" -c demo/org-code-graph.yaml
 org-code-graph overlap "retry a payment that failed" -c demo/org-code-graph.yaml
 #  ⚠ possible overlap … retry_failed_charge … feat/charge-retries … new · Alice
@@ -133,6 +145,20 @@ Then with the agent: register the MCP server pointing at `demo/org-code-graph.ya
 and suggests building on it or coordinating with Alice instead of writing a duplicate.
 
 ## Development
+
+```
+src/org_code_graph/
+├── config.py              # YAML + env config
+├── app.py                 # wiring shared by CLI and MCP, read-only Cypher guard
+├── db/                    # Relate worker-thread client, schema, Cypher queries
+├── parsing/               # Universal Ctags + docstrings, fastembed embeddings
+├── git/                   # bare mirrors + GitHub/GitLab providers
+├── sync/                  # incremental engine, blob indexer, sources, scheduler
+├── cli/main.py            # Typer CLI (`org-code-graph`)
+└── mcp/server.py          # MCP stdio server
+tests/                     # one suite per phase + temp multi-branch git repo fixture
+scripts/make_demo.py       # demo organization generator
+```
 
 ```bash
 pytest -q                 # full suite (the `slow` test downloads the embedding model)
