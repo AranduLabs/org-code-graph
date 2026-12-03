@@ -119,24 +119,23 @@ overlaps score ≈ 0.85–0.95 and unrelated code ≈ 0.70–0.78, hence the `0.
 
 ## Sharing a database with a teammate
 
-The expensive part of the first sync is parsing and embedding; the graph itself only stores content-addressed data
-(`github:org/repo`, blob SHAs), no machine-specific paths. So a teammate can start from your database:
+Indexing an organization the first time is the slow part. Instead of repeating it, a teammate can import your
+database and only catch up on what changed. With the pallets org (11 repos, 27 branches, ~25k symbols) that is
+**5 min 15 s from scratch vs. ~45 s with export → import → sync**.
 
 ```bash
-# you (stop `watch` / `serve` first: export refuses while another process writes to the store)
-org-code-graph export pallets-graph.tgz
+# You — in your workspace, with `watch` / `serve` stopped
+org-code-graph export acme-graph.tgz          # ~130 MB for 25k symbols
 
-# your teammate, in an empty folder
-org-code-graph import pallets-graph.tgz      # also writes org-code-graph.yaml with your sources (no tokens)
-export GITHUB_TOKEN=...
-org-code-graph sync                          # clones the mirrors, re-indexes only what changed since the export
+# Your teammate — in a new, empty folder
+org-code-graph import acme-graph.tgz          # installs the database + creates org-code-graph.yaml with your sources
+export GITHUB_TOKEN=ghp_...                   # their own token (never included in the export)
+org-code-graph sync                           # clones the repos, re-parses only what changed since the export
 ```
 
-The archive holds the store plus a `manifest.json` (versions, embedding model, sources, counts, export date).
-`import` checks the archive (no absolute paths, `..` or links), refuses to overwrite an existing database unless
-`--force` (the old one is kept as `graph.bak-<timestamp>`), and warns when the embedding model or the
-org-code-graph / relate-db versions differ from yours. Mirrors and the embedding model are not included: they are
-re-created on the first `sync`.
+The archive contains the graph and a manifest, not tokens or full source files. It does include repository, branch,
+file and function names, signatures and docstrings, so share it only with people who have access to those repos.
+**Full step-by-step guide, options and troubleshooting: [docs/SHARING.md](docs/SHARING.md).**
 
 ## Graph views
 

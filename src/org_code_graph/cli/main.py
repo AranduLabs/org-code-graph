@@ -382,10 +382,14 @@ def _human_bytes(n: int) -> str:
     return f"{n} B"
 
 
-@app.command("export")
+@app.command("export", epilog="Example: org-code-graph export acme-graph.tgz\n\n"
+                               "Stop `watch`/`serve` first. Full guide: docs/SHARING.md")
 def export_cmd(archive: Path = typer.Argument(..., help="Output file, e.g. pallets-graph.tgz"),
                config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt) -> None:
-    """Package the database (+ manifest) so a teammate can import it instead of re-indexing."""
+    """Package the indexed database into one file so a teammate can import it instead of re-indexing.
+
+    The archive holds the graph and a manifest (versions, embedding model, sources). It never contains tokens.
+    """
     from org_code_graph.portable import PortableError, export_store
 
     cfg = _cfg(config, db)
@@ -402,14 +406,19 @@ def export_cmd(archive: Path = typer.Argument(..., help="Output file, e.g. palle
                   f"{archive.name}[/bold] then [bold]org-code-graph sync[/bold] (with their own token).")
 
 
-@app.command("import")
+@app.command("import", epilog="Example (in a new, empty folder): org-code-graph import acme-graph.tgz && "
+                               "export GITHUB_TOKEN=... && org-code-graph sync\n\nFull guide: docs/SHARING.md")
 def import_cmd(archive: Path = typer.Argument(..., exists=True, dir_okay=False, help="File created by `export`"),
                config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
                force: bool = typer.Option(False, "--force", help="Replace an existing database (kept as backup)"),
                write_config: Optional[bool] = typer.Option(
                    None, "--write-config/--no-write-config",
                    help="Create org-code-graph.yaml from the exporter's sources (default: only if missing)")) -> None:
-    """Install a database exported by a teammate, then run `sync` to catch up."""
+    """Install a database exported by a teammate; then run `sync` to catch up on what changed.
+
+    If the folder has no org-code-graph.yaml, one is created with the exporter's sources and embedding model.
+    An existing database is never replaced unless --force (the old one is kept as a backup).
+    """
     from org_code_graph.config import DEFAULT_CONFIG_FILE
     from org_code_graph.portable import PortableError, compatibility_warnings, config_from_manifest, import_store, \
         read_manifest

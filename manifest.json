@@ -1,0 +1,86 @@
+{
+  "format_version": 1,
+  "created_at": "2026-12-03T19:53:26+00:00",
+  "org_code_graph_version": "0.1.0",
+  "relate_db_version": "1.5.0",
+  "store_kind": "dir",
+  "embedding": {
+    "backend": "fastembed",
+    "model": "BAAI/bge-small-en-v1.5",
+    "dim": 384
+  },
+  "stats": {
+    "Organization": 1,
+    "Repository": 11,
+    "Branch": 27,
+    "FileBlob": 2017,
+    "Symbol": 24986,
+    "ProgrammingLanguage": 17,
+    "Topic": 28,
+    "last_synced_at": "2026-12-03T19:53:09+00:00"
+  },
+  "repositories": [
+    {
+      "full_name": "pallets/.github",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:06+00:00"
+    },
+    {
+      "full_name": "pallets/actions",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:09+00:00"
+    },
+    {
+      "full_name": "pallets/click",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:02+00:00"
+    },
+    {
+      "full_name": "pallets/flask",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:52:55+00:00"
+    },
+    {
+      "full_name": "pallets/itsdangerous",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:01+00:00"
+    },
+    {
+      "full_name": "pallets/jinja",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:52:58+00:00"
+    },
+    {
+      "full_name": "pallets/markupsafe",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:52:56+00:00"
+    },
+    {
+      "full_name": "pallets/pallets-sphinx-themes",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:03+00:00"
+    },
+    {
+      "full_name": "pallets/quart",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:05+00:00"
+    },
+    {
+      "full_name": "pallets/website",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:53:07+00:00"
+    },
+    {
+      "full_name": "pallets/werkzeug",
+      "provider": "github",
+      "last_synced_at": "2026-12-03T19:52:59+00:00"
+    }
+  ],
+  "sources": [
+    {
+      "provider": "github",
+      "org": "pallets",
+      "token_env": "GITHUB_TOKEN"
+    }
+  ]
+}
