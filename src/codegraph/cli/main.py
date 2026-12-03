@@ -1,0 +1,277 @@
+"""CodeGraph developer CLI."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Optional
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+from codegraph.app import App, open_app
+from codegraph.config import DEFAULT_CONFIG_FILE, EXAMPLE_CONFIG, Config, SourceConfig, load_config, parse_interval
+from codegraph.db import queries
+from codegraph.sync.engine import SyncReport
+from codegraph.sync.scheduler import PeriodicSync
+
+app = typer.Typer(help="CodeGraph — multi-repo, multi-branch code intelligence on Relate.",
+                  no_args_is_help=True, add_completion=False)
+console = Console()
+err = Console(stderr=True)
+
+ConfigOpt = typer.Option(None, "--config", "-c", help="Path to codegraph.yaml")
+DbOpt = typer.Option(None, "--db", help="Database path (overrides config)")
+
+
+def _cfg(config: Optional[Path], db: Optional[str] = None) -> Config:
+    try:
+        cfg = load_config(config)
+    except FileNotFoundError as e:
+        err.print(f"[red]{e}[/red]")
+        raise typer.Exit(2)
+    if db:
+        cfg = replace(cfg, db_path=db)
+    return cfg
+
+
+def _open(cfg: Config, read_only: bool = False) -> App:
+    try:
+        a = open_app(cfg, read_only=read_only)
+    except Exception as e:  # noqa: BLE001
+        err.print(f"[red]cannot open database {cfg.db_path}: {e}[/red]")
+        raise typer.Exit(1)
+    for w in a.warnings:
+        err.print(f"[yellow]warning:[/yellow] {w}")
+    if a.read_only and not read_only:
+        err.print("[dim]database is locked by another process — using a read-only snapshot[/dim]")
+    return a
+
+
+def _print_report(report: SyncReport) -> None:
+    table = Table(title="Sync summary", show_header=False)
+    for label, value in [
+        ("repos checked", report.repos_checked), ("branches updated", report.branches_updated),
+        ("branches unchanged", report.branches_unchanged), ("branches pruned", report.branches_pruned),
+        ("new blobs indexed", report.blobs_indexed), ("new symbols", report.symbols_indexed),
+        ("orphan blobs pruned", report.orphan_blobs_pruned), ("duration", f"{report.duration_s}s"),
+    ]:
+        table.add_row(label, str(value))
+    console.print(table)
+    for e in report.errors:
+        err.print(f"[red]error:[/red] {e}")
+
+
+@app.command()
+def init(path: Path = typer.Option(Path(DEFAULT_CONFIG_FILE), "--path", help="Where to write the config"),
+         force: bool = typer.Option(False, "--force", help="Overwrite an existing file")) -> None:
+    """Scaffold a codegraph.yaml."""
+    if path.exists() and not force:
+        err.print(f"[yellow]{path} already exists (use --force to overwrite)[/yellow]")
+        raise typer.Exit(1)
+    path.write_text(EXAMPLE_CONFIG)
+    console.print(f"[green]wrote {path}[/green] — edit `sources`, export GITHUB_TOKEN / GITLAB_TOKEN, "
+                  "then run `codegraph sync`.")
+
+
+@app.command()
+def sync(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+         provider: Optional[str] = typer.Option(None, help="github | gitlab | local (ad-hoc source)"),
+         org: Optional[str] = typer.Option(None, help="GitHub org / GitLab group"),
+         user: Optional[str] = typer.Option(None, help="GitHub/GitLab user"),
+         repo: list[str] = typer.Option([], "--repo", help="owner/name, URL or local path (repeatable)"),
+         only: Optional[str] = typer.Option(None, help="Only sync this repo (name or full name)"),
+         as_json: bool = typer.Option(False, "--json")) -> None:
+    """One-shot incremental sync."""
+    cfg = _cfg(config, db)
+    sources = None
+    if provider:
+        sources = [SourceConfig(provider=provider, org=org, user=user, repos=list(repo))]
+    elif not cfg.sources:
+        err.print("[red]no sources configured: run `codegraph init` or pass --provider/--org/--repo[/red]")
+        raise typer.Exit(2)
+    with _open(cfg) as a:
+        if a.engine is None:
+            err.print("[red]database is locked by another process (watch/serve?); stop it or use trigger_sync[/red]")
+            raise typer.Exit(1)
+
+        def on_event(kind: str, data: dict) -> None:
+            if not as_json:
+                if kind == "repo_start":
+                    console.print(f"[bold]→ {data['repo']}[/bold]")
+                elif kind == "branch_updated":
+                    console.print(f"   [green]✓[/green] {data['branch']}: +{data['blobs']} blobs, "
+                                  f"+{data['symbols']} symbols")
+                elif kind == "branch_pruned":
+                    console.print(f"   [red]✗[/red] {data['branch']} (deleted on remote)")
+                elif kind == "repo_error":
+                    console.print(f"   [red]error: {data['error']}[/red]")
+
+        a.engine.on_event = on_event
+        with console.status("syncing…") if not as_json else _nullctx():
+            report = a.sync(only=only, sources=sources)
+    if as_json:
+        print(json.dumps(report.as_dict(), default=str))
+    else:
+        _print_report(report)
+    if report.errors and not report.repos_checked - len(report.errors):
+        raise typer.Exit(1)
+
+
+class _nullctx:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+@app.command()
+def watch(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+          interval: Optional[str] = typer.Option(None, help="e.g. 30s, 15m, 1h (default from config)")) -> None:
+    """Continuous periodic incremental sync."""
+    cfg = _cfg(config, db)
+    minutes = parse_interval(interval) or cfg.sync_interval_minutes
+    with _open(cfg) as a:
+        if a.engine is None:
+            err.print("[red]database is locked by another process[/red]")
+            raise typer.Exit(1)
+
+        def on_result(r: SyncReport) -> None:
+            ts = time.strftime("%H:%M:%S")
+            changes = [f"{d['repo']}: ~{','.join(d['updated'])}" for d in r.details if d.get("updated")]
+            changes += [f"{d['repo']}: -{','.join(d['pruned'])}" for d in r.details if d.get("pruned")]
+            console.print(f"[dim]{ts}[/dim] {r.repos_checked} repos · {r.branches_updated} updated · "
+                          f"{r.branches_pruned} pruned · {r.blobs_indexed} blobs · {r.duration_s}s"
+                          + ("" if not changes else "\n   " + "\n   ".join(changes)))
+            for e in r.errors:
+                err.print(f"   [red]{e}[/red]")
+
+        sched = PeriodicSync(lambda: a.sync(), interval_s=minutes * 60, on_result=on_result,
+                             on_error=lambda e: err.print(f"[red]sync failed: {e}[/red]")).start()
+        console.print(f"watching every {minutes:g} min — Ctrl+C to stop")
+        try:
+            while sched.running:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            sched.stop()
+
+
+def _render_hits(hits: list[dict], overlap: bool = False) -> None:
+    if not hits:
+        console.print("[yellow]no matches[/yellow]")
+        return
+    for h in hits:
+        console.print(f"[bold cyan]{h['score']:.3f}[/bold cyan]  [bold]{h['qualified_name']}[/bold]"
+                      f"{h.get('signature') or ''}  [dim]{h['kind']} · {h.get('language') or ''} · {h['repo']}[/dim]")
+        if h.get("description"):
+            console.print(f"        {h['description'][:160]}")
+        locs = h["locations"]
+        for loc in locs[:4]:
+            tag = "[green]default[/green]" if loc["is_default"] else "[magenta]branch[/magenta]"
+            status = f" [yellow]{loc['status']}[/yellow]" if overlap and loc.get("status") else ""
+            who = f" · {loc['author']} · {str(loc.get('updated_at') or '')[:10]}" if not loc["is_default"] else ""
+            console.print(f"        {tag} {loc['branch']}:{loc['path']}:{h['start_line']}{status}[dim]{who}[/dim]")
+        if len(locs) > 4:
+            console.print(f"        [dim]… {len(locs) - 4} more branches[/dim]")
+
+
+@app.command()
+def search(query: str, config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+           repo: Optional[str] = None, language: Optional[str] = None, topic: Optional[str] = None,
+           branches: str = typer.Option("all", help="all | main | non-default"),
+           top_k: int = typer.Option(10, "--top-k", "-k"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Semantic search for existing implementations."""
+    if branches not in {"all", "main", "non-default"}:
+        err.print("[red]--branches must be all, main or non-default[/red]")
+        raise typer.Exit(2)
+    with _open(_cfg(config, db)) as a:
+        hits = a.search(query, top_k=top_k, repo=repo, language=language, topic=topic, branches=branches)
+    if as_json:
+        print(json.dumps(hits, default=str, indent=1))
+    else:
+        _render_hits(hits)
+
+
+@app.command()
+def overlap(query: str, config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+            repo: Optional[str] = None, language: Optional[str] = None, topic: Optional[str] = None,
+            top_k: int = typer.Option(10, "--top-k", "-k"),
+            min_score: float = typer.Option(0.8, help="Relate cosine score (0..1, 0.5 = unrelated)"),
+            as_json: bool = typer.Option(False, "--json")) -> None:
+    """Is someone already building this on another branch?"""
+    with _open(_cfg(config, db)) as a:
+        hits = a.overlap(query, top_k=top_k, repo=repo, language=language, topic=topic, min_score=min_score)
+    if as_json:
+        print(json.dumps(hits, default=str, indent=1))
+        return
+    if hits:
+        console.print(f"[bold yellow]⚠ possible overlap with work on {len(hits)} symbol(s):[/bold yellow]")
+    _render_hits(hits, overlap=True)
+
+
+@app.command()
+def repos(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt, language: Optional[str] = None,
+          topic: Optional[str] = None, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List indexed repositories."""
+    with _open(_cfg(config, db)) as a:
+        rows = queries.discover_repos(a.db, language=language, topic=topic)
+    if as_json:
+        print(json.dumps(rows, default=str, indent=1))
+        return
+    table = Table("repository", "branches", "languages", "topics")
+    for r in rows:
+        langs = ", ".join(f"{l['name']} {l['percentage']:.0f}%" for l in r["languages"][:3])
+        table.add_row(r["full_name"], str(r["branches"]), langs, ", ".join(r["topics"][:6]))
+    console.print(table)
+
+
+@app.command()
+def status(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+           as_json: bool = typer.Option(False, "--json")) -> None:
+    """Database statistics."""
+    cfg = _cfg(config, db)
+    with _open(cfg) as a:
+        st = queries.stats(a.db)
+    if as_json:
+        print(json.dumps(st, default=str))
+        return
+    table = Table(title=f"CodeGraph · {cfg.db_path}", show_header=False)
+    for label, key in [("organizations", "Organization"), ("repositories", "Repository"), ("branches", "Branch"),
+                       ("file blobs", "FileBlob"), ("symbols", "Symbol"), ("languages", "ProgrammingLanguage"),
+                       ("topics", "Topic"), ("last sync", "last_synced_at")]:
+        table.add_row(label, str(st.get(key) if st.get(key) is not None else "—"))
+    console.print(table)
+
+
+@app.command()
+def serve(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+          sync_interval: Optional[str] = typer.Option(None, "--sync-interval",
+                                                      help="Run periodic sync in-process (e.g. 15m)")) -> None:
+    """Start the MCP stdio server."""
+    from codegraph.mcp.server import serve as run_server
+
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)  # stdout belongs to the MCP protocol
+    cfg = _cfg(config, db)
+    a = open_app(cfg)
+    if a.read_only:
+        logging.warning("database locked by another process: serving a read-only snapshot, sync disabled")
+    try:
+        run_server(a, parse_interval(sync_interval) if sync_interval else None)
+    finally:
+        a.close()
+
+
+def main() -> None:  # pragma: no cover
+    app()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

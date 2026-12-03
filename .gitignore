@@ -8,3 +8,4 @@ codegraph.yaml
 .env
 dist/
 *.egg-info/
+demo/
