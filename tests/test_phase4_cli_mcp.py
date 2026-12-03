@@ -255,3 +255,9 @@ def test_cli_overlap_skips_long_lived_branches(workspace):
     assert "stable" in branches
     branches = {l["branch"] for h in json.loads(invoke(*q, "--ignore-branch", "feat/*")) for l in h["locations"]}
     assert not branches
+
+
+def test_cli_viz_warns_when_truncated(seeded, tmp_path):
+    result = runner.invoke(cli, ["viz", "repo", "--repo", "payments", "-c", str(seeded), "--limit", "1",
+                                 "--out", str(tmp_path / "r.html"), "--no-open"])
+    assert result.exit_code == 0 and "incomplete" in result.output

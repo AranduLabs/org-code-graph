@@ -314,6 +314,9 @@ def viz(view: str = typer.Argument("org", help="Preset view (see --list)"),
             err.print(f"[yellow]{e}[/yellow]")
             raise typer.Exit(1)
     console.print(f"[green]wrote {path}[/green] ({len(vg.nodes)} nodes, {len(vg.relationships)} relationships)")
+    if query is None and getattr(vg, "row_count", 0) >= limit:
+        err.print(f"[yellow]warning:[/yellow] the view hit --limit {limit} and is incomplete: "
+                  "narrow it with --repo or raise --limit")
     if open_browser:
         import webbrowser
 

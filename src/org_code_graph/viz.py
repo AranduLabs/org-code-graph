@@ -94,9 +94,9 @@ def build_graph(db: GraphDB, cypher: str, params: dict[str, Any] | None = None):
 
     def run(conn):
         rows = [dict(r) for r in conn.execute(cypher, params or {})]
-        return collect_graph_entities(rows)
+        return collect_graph_entities(rows), len(rows)
 
-    nodes, rels = db.call(run)
+    (nodes, rels), n_rows = db.call(run)
     if not nodes:
         raise ValueError("the query returned no graph elements (return nodes/relationships, e.g. RETURN a, r, b)")
 
@@ -121,7 +121,9 @@ def build_graph(db: GraphDB, cypher: str, params: dict[str, Any] | None = None):
     viz_rels = [Relationship(id=r.id, source=r.start_node, target=r.end_node, caption=r.type,
                              properties={"type": r.type, **_clean(dict(r.properties))})
                 for r in rels.values() if r.start_node in nodes and r.end_node in nodes]
-    return VisualizationGraph(nodes=viz_nodes, relationships=viz_rels)
+    vg = VisualizationGraph(nodes=viz_nodes, relationships=viz_rels)
+    vg.row_count = n_rows  # lets callers detect a result cut by LIMIT
+    return vg
 
 
 def render_page(vg, title: str, subtitle: str = "") -> str:
