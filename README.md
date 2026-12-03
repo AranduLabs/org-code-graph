@@ -93,13 +93,13 @@ always rolled back), `status`.
 **Claude Code**
 
 ```bash
-claude mcp add codegraph -- org-code-graph serve -c /abs/path/codegraph.yaml --sync-interval 15m
+claude mcp add org-code-graph -- org-code-graph serve -c /abs/path/codegraph.yaml --sync-interval 15m
 ```
 
 or `.mcp.json`:
 
 ```json
-{ "mcpServers": { "codegraph": {
+{ "mcpServers": { "org-code-graph": {
     "command": "/abs/path/.venv/bin/org-code-graph",
     "args": ["serve", "-c", "/abs/path/codegraph.yaml", "--sync-interval", "15m"] } } }
 ```
@@ -109,7 +109,7 @@ or `.mcp.json`:
 **OpenCode** (`opencode.json`):
 
 ```json
-{ "mcp": { "codegraph": { "type": "local", "enabled": true,
+{ "mcp": { "org-code-graph": { "type": "local", "enabled": true,
     "command": ["/abs/path/.venv/bin/org-code-graph", "serve", "-c", "/abs/path/codegraph.yaml"] } } }
 ```
 

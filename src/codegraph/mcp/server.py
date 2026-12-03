@@ -107,7 +107,7 @@ class CodeGraphTools:
 def build_server(tools: CodeGraphTools):
     from mcp.server.mcpserver import MCPServer
 
-    server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
+    server = MCPServer(name="org-code-graph", instructions=INSTRUCTIONS)
 
     async def _run(fn, *args, **kwargs) -> str:
         result = await anyio.to_thread.run_sync(lambda: fn(*args, **kwargs))
