@@ -39,17 +39,35 @@ only NEW blob SHAs ──► ctags (batched) ──► docstrings/comments ─�
 Unique constraints on every node id. Vector index `symbol_embedding` (384 dims, cosine) and full-text index
 `symbol_text` (name, description). Queries use Relate's `SEARCH … IN (VECTOR INDEX … FOR $v LIMIT $k) SCORE AS score`.
 
-## Setup
-
-Requirements: Python 3.11+, git, **Universal Ctags** (`brew install universal-ctags` / `apt install universal-ctags`; on
-macOS the BSD `ctags` on PATH is skipped automatically).
+## Install (macOS / Linux)
 
 ```bash
 git clone git@github.com:AranduLabs/org-code-graph.git && cd org-code-graph
-uv venv -p 3.11 && uv pip install -e '.[dev]'    # or: pip install -e '.[dev]'
-org-code-graph init                              # writes org-code-graph.yaml
+./install.sh                 # add --with-model to pre-download the embedding model (~130 MB)
+```
+
+`install.sh` installs everything the CLI needs and finishes with `org-code-graph doctor`:
+
+1. **git + Universal Ctags** via `brew` (macOS) or `apt` / `dnf` / `yum` / `pacman` / `apk` / `zypper` (Linux).
+2. **[uv](https://docs.astral.sh/uv/)** if missing.
+3. **The CLI** as an isolated uv tool in `~/.local/bin/org-code-graph`, with a uv-managed Python 3.12 (your system
+   Python is not touched; override with `ORG_CODE_GRAPH_PYTHON=3.13`).
+
+Tested on macOS (Apple Silicon), Ubuntu 24.04 and Fedora 41. Options: `--source <pip spec>` (e.g.
+`git+ssh://git@github.com/AranduLabs/org-code-graph.git` to install without cloning), `--no-system-deps`,
+`--editable` (for development) and `--uninstall`. If `~/.local/bin` is not on your `PATH`, run `uv tool update-shell`.
+
+Manual alternative: install git and Universal Ctags yourself, then `uv tool install --python 3.12 .` (or
+`pip install .` on Python 3.11–3.14). On macOS the BSD `ctags` that comes first on `PATH` is skipped automatically.
+
+## Quickstart
+
+```bash
+org-code-graph init                              # writes org-code-graph.yaml: edit `sources`
 export GITHUB_TOKEN=...  GITLAB_TOKEN=...        # read access to the repos (private repos need it)
-org-code-graph sync
+org-code-graph sync                              # first run downloads the embedding model once
+org-code-graph overlap "what you are about to build"
+org-code-graph viz org                           # opens the organization graph in the browser
 ```
 
 Without `-c/--config`, every command reads `./org-code-graph.yaml`.
@@ -64,7 +82,7 @@ sources:
   - {provider: github, org: my-org, token_env: GITHUB_TOKEN, exclude: ["*-archive"]}
   - {provider: gitlab, group: my-group/backend, base_url: https://gitlab.com}
   - {provider: github, repos: [octocat/Hello-World]}
-  - {provider: local, repos: [../some-repo]}   # any git URL / path, no provider API
+  - {provider: local, org: acme, repos: [../some-repo]}   # any git URL / path, no provider API
 ```
 
 Environment overrides:
@@ -91,10 +109,37 @@ Environment overrides:
 | `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8]` | similar work on other branches |
 | `org-code-graph repos [--language] [--topic]` | discover repositories |
 | `org-code-graph status` | counts + last sync |
+| `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |
 | `org-code-graph serve [--sync-interval 15m]` | MCP stdio server (optionally syncing in-process) |
+| `org-code-graph doctor [--download-model]` | check git, ctags, config, tokens, database and model |
 
 All query commands take `--json`. Scores use Relate's cosine scale (0..1, **0.5 = unrelated**); with bge-small, real
 overlaps score ≈ 0.85–0.95 and unrelated code ≈ 0.70–0.78, hence the `0.8` default.
+
+## Graph views
+
+`org-code-graph viz` renders a query as a standalone interactive HTML page (drag, zoom, click a node to see its
+properties), writes it to `.org-code-graph/viz/<view>.html` and opens it. Nodes are colored by type: Organization,
+Repository, Branch, file, Symbol, Language and Topic.
+
+| View | Shows |
+|---|---|
+| `org` | organizations → repositories → languages and topics (shared nodes = common ground) |
+| `shared` | only the topics and languages used by two or more repos: how repos relate to each other |
+| `branches` | every repository with its active branches; feature branches are labeled with their author |
+| `wip` | work in progress: symbols that are new or modified on feature branches, with their branch, file and repo |
+| `repo --repo X [--branch B]` | files, classes and methods of one branch of a repository |
+| `search --text "…"` | where semantic search hits live: symbol → file → branch → repo → organization |
+
+```bash
+org-code-graph viz wip
+org-code-graph viz search --text "retry with exponential backoff"
+org-code-graph viz -q "MATCH (o:Organization)-[w:OWNS]->(r)-[h:HAS_BRANCH]->(b) RETURN o, w, r, h, b"
+org-code-graph viz --list
+```
+
+Custom queries go through the same read-only guard as the MCP `run_cypher` tool. Use `--out file.html --no-open` to
+generate a page without opening it.
 
 ## MCP server (for coding agents)
 
@@ -131,18 +176,23 @@ and `check_branch_overlap` with a one-line description of it; reuse or coordinat
 ## 2-minute demo
 
 ```bash
-python scripts/make_demo.py demo                  # 2 repos; Alice & Dave have WIP feature branches
-org-code-graph sync -c demo/org-code-graph.yaml   # ~10s incl. first model download
-org-code-graph sync -c demo/org-code-graph.yaml   # incremental: 4 branches unchanged, 0 blobs
-org-code-graph search "format money as currency" -c demo/org-code-graph.yaml
-org-code-graph overlap "retry a payment that failed" -c demo/org-code-graph.yaml
-#  ⚠ possible overlap … retry_failed_charge … feat/charge-retries … new · Alice
+python3 scripts/make_demo.py demo                 # org "acme": payments, web, billing-worker
+cd demo
+org-code-graph sync                               # ~10s incl. first model download
+org-code-graph sync                               # incremental: 6 branches unchanged, 0 blobs
+org-code-graph overlap "retry a payment that failed"
+#  ⚠ 0.890 retry_failed_charge … feat/charge-retries … new · Alice
+org-code-graph viz search --text "retry with exponential backoff"
+#  retry_with_backoff already exists on main of billing-worker,
+#  while Alice writes retry_failed_charge on feat/charge-retries of payments
+org-code-graph viz wip                            # all WIP on feature branches across the org
 ```
 
 Then with the agent: register the MCP server pointing at `demo/org-code-graph.yaml` and ask
 *"Add a helper that retries failed card charges with backoff to the payments service."* The agent calls
-`check_branch_overlap`, finds `retry_failed_charge` on Alice's `feat/charge-retries` branch (new, not on `main`),
-and suggests building on it or coordinating with Alice instead of writing a duplicate.
+`check_branch_overlap` and `find_similar_implementations`: it finds Alice's `retry_failed_charge` on
+`feat/charge-retries` (new, not on `main`) and the existing `retry_with_backoff` in billing-worker, and suggests
+reusing them or coordinating with Alice instead of writing a third copy.
 
 ## Development
 
@@ -150,6 +200,7 @@ and suggests building on it or coordinating with Alice instead of writing a dupl
 src/org_code_graph/
 ├── config.py              # YAML + env config
 ├── app.py                 # wiring shared by CLI and MCP, read-only Cypher guard
+├── viz.py                 # preset graph views (neo4j-viz)
 ├── db/                    # Relate worker-thread client, schema, Cypher queries
 ├── parsing/               # Universal Ctags + docstrings, fastembed embeddings
 ├── git/                   # bare mirrors + GitHub/GitLab providers
@@ -158,9 +209,11 @@ src/org_code_graph/
 └── mcp/server.py          # MCP stdio server
 tests/                     # one suite per phase + temp multi-branch git repo fixture
 scripts/make_demo.py       # demo organization generator
+install.sh                 # macOS/Linux installer
 ```
 
 ```bash
+uv venv -p 3.12 && uv pip install -e '.[dev]'   # dev env with pytest/respx
 pytest -q                 # full suite (the `slow` test downloads the embedding model)
 pytest -q -m "not slow"
 ```
