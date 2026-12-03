@@ -76,7 +76,7 @@ def init(path: Path = typer.Option(Path(DEFAULT_CONFIG_FILE), "--path", help="Wh
         raise typer.Exit(1)
     path.write_text(EXAMPLE_CONFIG)
     console.print(f"[green]wrote {path}[/green] — edit `sources`, export GITHUB_TOKEN / GITLAB_TOKEN, "
-                  "then run `codegraph sync`.")
+                  "then run `org-code-graph sync`.")
 
 
 @app.command()
@@ -93,7 +93,7 @@ def sync(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
     if provider:
         sources = [SourceConfig(provider=provider, org=org, user=user, repos=list(repo))]
     elif not cfg.sources:
-        err.print("[red]no sources configured: run `codegraph init` or pass --provider/--org/--repo[/red]")
+        err.print("[red]no sources configured: run `org-code-graph init` or pass --provider/--org/--repo[/red]")
         raise typer.Exit(2)
     with _open(cfg) as a:
         if a.engine is None:

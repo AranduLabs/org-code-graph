@@ -8,8 +8,8 @@ extracts functions, classes and methods with signatures and docstrings (Universa
 
 It answers two questions before anyone writes new code:
 
-1. **"Does this already exist somewhere?"** → `find_similar_implementations` / `codegraph search`
-2. **"Is a colleague already building this on another branch?"** → `check_branch_overlap` / `codegraph overlap`
+1. **"Does this already exist somewhere?"** → `find_similar_implementations` / `org-code-graph search`
+2. **"Is a colleague already building this on another branch?"** → `check_branch_overlap` / `org-code-graph overlap`
 
 ## How it works
 
@@ -46,9 +46,9 @@ macOS the BSD `ctags` on PATH is skipped automatically).
 
 ```bash
 uv venv -p 3.11 && uv pip install -e '.[dev]'     # or: pip install -e '.[dev]'
-codegraph init                                     # writes codegraph.yaml
+org-code-graph init                                     # writes codegraph.yaml
 export GITHUB_TOKEN=...  GITLAB_TOKEN=...          # read access to the repos (private repos need it)
-codegraph sync
+org-code-graph sync
 ```
 
 `codegraph.yaml` (see [`codegraph.example.yaml`](codegraph.example.yaml)):
@@ -72,14 +72,14 @@ sources:
 
 | Command | |
 |---|---|
-| `codegraph init` | scaffold `codegraph.yaml` |
-| `codegraph sync [--provider github --org acme] [--repo owner/name] [--only repo]` | one-shot incremental sync |
-| `codegraph watch [--interval 15m]` | periodic sync with diff logs |
-| `codegraph search "retry failed payment" [--repo] [--language] [--topic] [--branches all\|main\|non-default]` | semantic search |
-| `codegraph overlap "retry failed payment" [--repo] [--min-score 0.8]` | similar work on other branches |
-| `codegraph repos [--language] [--topic]` | discover repositories |
-| `codegraph status` | counts + last sync |
-| `codegraph serve [--sync-interval 15m]` | MCP stdio server (optionally syncing in-process) |
+| `org-code-graph init` | scaffold `codegraph.yaml` |
+| `org-code-graph sync [--provider github --org acme] [--repo owner/name] [--only repo]` | one-shot incremental sync |
+| `org-code-graph watch [--interval 15m]` | periodic sync with diff logs |
+| `org-code-graph search "retry failed payment" [--repo] [--language] [--topic] [--branches all\|main\|non-default]` | semantic search |
+| `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8]` | similar work on other branches |
+| `org-code-graph repos [--language] [--topic]` | discover repositories |
+| `org-code-graph status` | counts + last sync |
+| `org-code-graph serve [--sync-interval 15m]` | MCP stdio server (optionally syncing in-process) |
 
 All query commands take `--json`. Scores use Relate's cosine scale (0..1, **0.5 = unrelated**); with bge-small, real
 overlaps score ≈ 0.85–0.95 and unrelated code ≈ 0.70–0.78, hence the `0.8` default.
@@ -93,14 +93,14 @@ always rolled back), `status`.
 **Claude Code**
 
 ```bash
-claude mcp add codegraph -- codegraph serve -c /abs/path/codegraph.yaml --sync-interval 15m
+claude mcp add codegraph -- org-code-graph serve -c /abs/path/codegraph.yaml --sync-interval 15m
 ```
 
 or `.mcp.json`:
 
 ```json
 { "mcpServers": { "codegraph": {
-    "command": "/abs/path/.venv/bin/codegraph",
+    "command": "/abs/path/.venv/bin/org-code-graph",
     "args": ["serve", "-c", "/abs/path/codegraph.yaml", "--sync-interval", "15m"] } } }
 ```
 
@@ -110,7 +110,7 @@ or `.mcp.json`:
 
 ```json
 { "mcp": { "codegraph": { "type": "local", "enabled": true,
-    "command": ["/abs/path/.venv/bin/codegraph", "serve", "-c", "/abs/path/codegraph.yaml"] } } }
+    "command": ["/abs/path/.venv/bin/org-code-graph", "serve", "-c", "/abs/path/codegraph.yaml"] } } }
 ```
 
 Suggested agent rule (CLAUDE.md / AGENTS.md): *"Before implementing a new function, call `find_similar_implementations`
@@ -120,10 +120,10 @@ and `check_branch_overlap` with a one-line description of it; reuse or coordinat
 
 ```bash
 python scripts/make_demo.py demo                 # 2 repos; Alice & Dave have WIP feature branches
-codegraph sync -c demo/codegraph.yaml            # ~10s incl. first model download
-codegraph sync -c demo/codegraph.yaml            # incremental: 4 branches unchanged, 0 blobs
-codegraph search "format money as currency" -c demo/codegraph.yaml
-codegraph overlap "retry a payment that failed" -c demo/codegraph.yaml
+org-code-graph sync -c demo/codegraph.yaml            # ~10s incl. first model download
+org-code-graph sync -c demo/codegraph.yaml            # incremental: 4 branches unchanged, 0 blobs
+org-code-graph search "format money as currency" -c demo/codegraph.yaml
+org-code-graph overlap "retry a payment that failed" -c demo/codegraph.yaml
 #  ⚠ possible overlap … retry_failed_charge … feat/charge-retries … new · Alice
 ```
 

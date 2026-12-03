@@ -1,6 +1,6 @@
 """Create a small demo "organization" of local git repos + a codegraph.demo.yaml.
 
-    python scripts/make_demo.py demo/        # then: codegraph sync -c demo/codegraph.yaml
+    python scripts/make_demo.py demo/        # then: org-code-graph sync -c demo/codegraph.yaml
 """
 
 from __future__ import annotations
@@ -101,7 +101,7 @@ sources:
   - provider: local
     repos: [repos/payments, repos/web]
 """)
-    print(f"demo ready: codegraph sync -c {root / 'codegraph.yaml'}")
+    print(f"demo ready: org-code-graph sync -c {root / 'codegraph.yaml'}")
 
 
 if __name__ == "__main__":
