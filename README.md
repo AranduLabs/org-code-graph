@@ -3,13 +3,17 @@
 **Multi-repo, multi-branch code intelligence for developers (CLI) and AI coding agents (MCP), built on [Relate](https://relatedb.ai/).**
 
 org-code-graph mirrors every repository of your GitHub orgs / GitLab groups, indexes **all active branches** (not just `main`),
-extracts functions, classes and methods with signatures and docstrings (Universal Ctags), embeds them locally
+extracts functions, classes and methods with signatures and docstrings (Universal Ctags) and what each one calls
+(tree-sitter), embeds them locally
 (fastembed, `BAAI/bge-small-en-v1.5`) and stores graph + vector + full-text indexes in a local Relate store.
 
 It answers two questions before anyone writes new code:
 
 1. **"Does this already exist somewhere?"** → `find_similar_implementations` / `org-code-graph search`
 2. **"Is a colleague already building this on another branch?"** → `check_branch_overlap` / `org-code-graph overlap`
+
+and helps agents understand code without reading whole files: one symbol's source (`get_symbol_source`) and its call
+tree, what it uses and who uses it (`trace_calls`).
 
 ## How it works
 
@@ -18,7 +22,7 @@ GitHub / GitLab API ──► repos, languages, topics
         │
 git clone --bare (refs/heads only) ──► for-each-ref / ls-tree / cat-file --batch   (no checkouts)
         │
-only NEW blob SHAs ──► ctags (batched) ──► docstrings/comments ──► fastembed ──► Relate
+only NEW blob SHAs ──► ctags (batched) + tree-sitter calls ──► docstrings/comments ──► fastembed ──► Relate
 ```
 
 * **Content-deduplicated:** branches point to `FileBlob {sha}` nodes; a file unchanged across 40 branches is parsed and
@@ -29,18 +33,27 @@ only NEW blob SHAs ──► ctags (batched) ──► docstrings/comments ─�
   Long-lived branches that are not work in progress (`stable`, `*-maintenance`, `release/*`, `gh-pages`,
   `dependabot/*`, …) are skipped; tune the list with `overlap.ignore_branches` in `org-code-graph.yaml`
   (`[]` = consider every branch), or per call with `overlap --ignore-branch 'legacy/*'` / `--all-branches`.
+* **Calls resolved at query time:** each `Symbol` stores the plain names it calls (`calls`, from tree-sitter: `f()`,
+  `obj.m()` → `m`, `pkg.Func()` → `Func`, `new Foo()` → `Foo`; attributed to the innermost enclosing symbol).
+  Symbols are shared by blob across branches and repos, so there are no stored CALLS edges: `trace_calls` resolves
+  names against the definitions of one branch (same file first; `ambiguous` when a name is defined several times;
+  `external` when it is not defined on the branch). Name-based, so dynamic dispatch and same-named methods of
+  unrelated classes are approximations. Languages: Python, JavaScript, TypeScript/TSX, Go, Java (well covered);
+  Rust, Ruby, PHP, Kotlin, C, C++, C# (best effort). Grammars come from `tree-sitter-language-pack`
+  (downloaded once; `install.sh` pre-fetches them); without a grammar a file just has no call data.
 
 ### Graph schema
 
 ```
 (:Organization)-[:OWNS]->(:Repository)-[:HAS_BRANCH]->(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob)-[:DEFINES]->(:Symbol)
 (:Symbol)-[:CHILD_OF]->(:Symbol)                       (method -> class)
+(:Symbol {calls: [names]})                             (resolved to definitions by trace_calls)
 (:Repository)-[:USES_LANGUAGE {percentage, bytes}]->(:ProgrammingLanguage)<-[:WRITTEN_IN]-(:FileBlob)
 (:Repository)-[:HAS_TOPIC {source: provider|inferred}]->(:Topic)
 ```
 
-Unique constraints on every node id. Vector index `symbol_embedding` (384 dims, cosine) and full-text index
-`symbol_text` (name, description). Queries use Relate's `SEARCH … IN (VECTOR INDEX … FOR $v LIMIT $k) SCORE AS score`.
+Unique constraints on every node id. Vector index `symbol_embedding` (384 dims, cosine), full-text index
+`symbol_text` (name, description) and range index `symbol_name`. Queries use Relate's `SEARCH … IN (VECTOR INDEX … FOR $v LIMIT $k) SCORE AS score`.
 
 ## Install (macOS / Linux)
 
@@ -113,11 +126,12 @@ Environment overrides:
 | `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8] [--ignore-branch G] [--all-branches]` | similar work on feature branches |
 | `org-code-graph show <symbol-id> [-C 3] [--max-lines 200]` | print one symbol's source from the local mirror (ids come from `search --json`) |
 | `org-code-graph show --repo pallets/flask --path src/flask/app.py --name Flask.route [--branch B]` | same, by repo + path + qualified name |
+| `org-code-graph calls <symbol-id> [--callers] [--callees] [--depth 1-3] [--branch B]` | call tree: what it calls (default) and/or who calls it; also `--repo --path --name` |
 | `org-code-graph repos [--language] [--topic]` | discover repositories |
 | `org-code-graph status` | counts + last sync |
 | `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |
 | `org-code-graph serve [--sync-interval 15m]` | MCP stdio server (optionally syncing in-process) |
-| `org-code-graph doctor [--download-model]` | check git, ctags, config, tokens, database and model |
+| `org-code-graph doctor [--download-model] [--download-grammars]` | check git, ctags, tree-sitter grammars, config, tokens, database and model |
 | `org-code-graph export graph.tgz` / `import graph.tgz [--force]` | share an indexed database with a teammate |
 
 All query commands take `--json`. Scores use Relate's cosine scale (0..1, **0.5 = unrelated**); with bge-small, real
@@ -181,13 +195,15 @@ generate a page without opening it.
 | `find_similar_implementations(query, top_k, repo, language, topic, include_feature_branches)` | semantic search: one hit per symbol with `id`, signature, short docstring, lines and branch/path locations |
 | `check_branch_overlap(query, repo, …, min_score=0.8, include_long_lived_branches)` | symbols new or modified on other branches, with author, date and `new`/`modified` status |
 | `get_symbol_source(id \| repo+path+name, branch, context, max_lines=200)` | the source of one symbol, read from the local bare mirror (`git cat-file`, no checkout) |
+| `trace_calls(id \| repo+path+name, branch, direction=callees\|callers\|both, depth=1..3, max_nodes=60)` | call tree of one symbol on one branch, every node with its `id`; `ambiguous` / `external` names flagged |
 | `get_repo_structure(repo, branch, path_prefix, detail, include_tests, max_files)` | files + symbols of a branch; `detail` = `files` \| `outline` (default, top-level only) \| `full` (methods nested) |
 | `discover_repos(language, topic)` | indexed repositories |
 | `run_cypher(query, params)` | read-only Cypher: write clauses are rejected and the query runs in a transaction that is always rolled back |
 | `trigger_sync(repo)`, `status()` | sync now; counts, last sync, index version and warnings |
 
-Results are compact JSON (no indentation, empty fields omitted, descriptions cut at 200 chars, at most 5 locations
-per hit plus `more_locations`). `get_symbol_source` needs the bare mirrors, so after `import` run `sync` once.
+Every tool takes `format`: `text` (default) is a terse, line-oriented rendering for LLMs (grouped by repo/file,
+repo and path never repeated, empty fields omitted, full `id=` values, author/date only for non-default branches);
+`json` is compact JSON (descriptions cut at 200 chars, at most 5 locations per hit plus `more_locations`). `get_symbol_source` needs the bare mirrors, so after `import` run `sync` once.
 
 **Claude Code**
 
@@ -216,18 +232,19 @@ or `.mcp.json`:
 
 The server's instructions teach this workflow; it is also a good rule for CLAUDE.md / AGENTS.md:
 
-1. **Before implementing** a function or feature: `find_similar_implementations` with a one-line description,
-   then `check_branch_overlap`. Reuse what exists; coordinate with the author of an overlapping branch.
-2. **To understand code**: search, then `get_symbol_source` on the result `id`s you need, instead of reading whole
-   files (a method is a few hundred tokens; its file can be tens of thousands).
-3. **To orient in a repo**: `get_repo_structure` with `path_prefix` (e.g. `src/flask/`) and the default
-   `detail="outline"`; `detail="files"` is the cheapest overview.
-4. **Aggregate questions** ("which files define the most classes", "who has open branches"): `run_cypher`, e.g.
+1. **Before implementing**: `find_similar_implementations` with a one-line description, then
+   `check_branch_overlap`. Reuse what exists; coordinate with the author of an overlapping branch.
+2. **To understand code**: `get_symbol_source` on the result `id`s, then `trace_calls` on the same `id` to see what
+   it uses (`callees`) and who uses it (`callers`, `depth` up to 3). Read more source only for the nodes that
+   matter: every node carries its `id`. A method is a few hundred tokens; its file can be tens of thousands.
+3. **To orient**: `discover_repos` → `get_repo_structure` with `path_prefix` (e.g. `src/flask/`) and
+   `detail="outline"` (`files` is cheapest) → `run_cypher` for aggregates, e.g.
    `MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch) WHERE NOT b.is_default RETURN b.author AS author, collect(r.full_name + ':' + b.name) AS branches`.
 
-On the pallets org (11 repos), compared with the first version of the tools: a top-5 search answer went from ~1,200
-to ~730 tokens, an overlap check from ~2,100 to ~1,550 and the structure of `pallets/flask` from ~26,000 to
-~6,100 (default `outline`, tests skipped).
+On the pallets org (11 repos, ≈4 chars/token), `format="text"` vs `json`: top-5 search ≈415 vs 730 tokens, an
+overlap check ≈67 vs 142, the outline of `pallets/flask` ≈3,800 vs 6,100, `discover_repos` ≈480 vs 1,360, callees of
+`TimestampSigner.unsign` ≈450 vs 700 and the 12 callers of werkzeug's `parse_cookie` ≈630 vs 870. `trace_calls`
+answers in ≈10–20 ms (callers of `url_for` on flask `main`, depth 3).
 
 ## 2-minute demo
 
@@ -258,11 +275,12 @@ src/org_code_graph/
 ├── app.py                 # wiring shared by CLI and MCP, read-only Cypher guard
 ├── viz.py                 # preset graph views (neo4j-viz)
 ├── db/                    # Relate worker-thread client, schema, Cypher queries
-├── parsing/               # Universal Ctags + docstrings, fastembed embeddings
+├── parsing/               # Universal Ctags + docstrings, tree-sitter calls, fastembed embeddings
 ├── git/                   # bare mirrors + GitHub/GitLab providers
 ├── sync/                  # incremental engine, blob indexer, sources, scheduler
 ├── cli/main.py            # Typer CLI (`org-code-graph`)
-└── mcp/server.py          # MCP stdio server
+├── mcp/server.py          # MCP stdio server
+└── mcp/render.py          # terse text rendering of tool results
 tests/                     # one suite per phase + temp multi-branch git repo fixture
 scripts/make_demo.py       # demo organization generator
 install.sh                 # macOS/Linux installer
