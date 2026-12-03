@@ -54,10 +54,16 @@ def normalize_percentages(byte_counts: dict[str, int]) -> list[dict]:
     )
 
 
-def local_repo(path: str, full_name: str | None = None, **kw) -> RepoInfo:
-    """A repo backed by a local path or arbitrary git URL (no provider API)."""
+def local_repo(path: str, full_name: str | None = None, org: str | None = None, **kw) -> RepoInfo:
+    """A repo backed by a local path or arbitrary git URL (no provider API).
+
+    ``org`` groups local repos under an ``(:Organization {id: "local:<org>"})``.
+    """
     from pathlib import Path
 
     name = full_name or Path(path.rstrip("/")).name.removesuffix(".git")
+    if org and not full_name:
+        name = f"{org}/{name}"
+    org_info = OrgInfo(id=f"local:{org}", name=org, provider="local") if org else None
     return RepoInfo(id=f"local:{name}", name=name.split("/")[-1], full_name=name, clone_url=path,
-                    provider="local", url=path, **kw)
+                    provider="local", url=path, org=org_info, **kw)

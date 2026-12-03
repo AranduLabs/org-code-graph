@@ -34,7 +34,13 @@ def render_invoice_pdf(invoice_id: str) -> bytes:
     """Render an invoice as a PDF document."""
     ...
 ''',
+    "payments/money.py": '''
+def format_amount(cents: int, currency: str = "USD") -> str:
+    """Format an amount in cents as a human readable currency string."""
+    return f"{cents / 100:,.2f} {currency}"
+''',
     "pyproject.toml": "[project]\nname = 'payments'\n",
+    "Dockerfile": "FROM python:3.11-slim\n",
 }
 
 PAYMENTS_FEATURE = {
@@ -80,6 +86,47 @@ export async function sendPasswordResetEmail(email: string, token: string): Prom
 }
 
 
+WORKER_MAIN = {
+    "worker/jobs.py": '''
+import random
+import time
+
+
+def retry_with_backoff(fn, retries: int = 4, base_delay: float = 0.5):
+    """Call fn and retry on failure with exponential backoff and random jitter."""
+    for attempt in range(retries):
+        try:
+            return fn()
+        except Exception:
+            time.sleep(base_delay * 2 ** attempt + random.random())
+    return fn()
+
+
+def process_payout_batch(batch_id: str) -> int:
+    """Process a batch of merchant payouts from the queue."""
+    ...
+''',
+    "worker/queue.py": '''
+class QueueConsumer:
+    """Consume jobs from a Redis queue."""
+
+    def poll(self, timeout: int = 5) -> list:
+        """Fetch the next jobs from the queue."""
+        ...
+''',
+    "pyproject.toml": "[project]\nname = 'billing-worker'\n",
+    "Dockerfile": "FROM python:3.11-slim\n",
+}
+
+WORKER_FEATURE = {
+    "worker/notify.py": '''
+def notify_payout_failed(merchant_email: str, batch_id: str) -> None:
+    """Email a merchant when a payout batch fails."""
+    ...
+''',
+}
+
+
 def main(target: str) -> None:
     root = Path(target).resolve()
     pay = TempRepo(root / "repos" / "payments")
@@ -94,12 +141,19 @@ def main(target: str) -> None:
     web.commit(WEB_FEATURE, "wip: password reset", author="Dave", email="dave@acme.dev")
     web.checkout("main")
 
+    worker = TempRepo(root / "repos" / "billing-worker")
+    worker.commit(WORKER_MAIN, "billing worker", author="Erin")
+    worker.checkout("feat/payout-alerts", create=True)
+    worker.commit(WORKER_FEATURE, "wip: payout failure alerts", author="Frank", email="frank@acme.dev")
+    worker.checkout("main")
+
     (root / "org-code-graph.yaml").write_text("""\
 database: {path: .org-code-graph/graph}
 cache_dir: .org-code-graph
 sources:
   - provider: local
-    repos: [repos/payments, repos/web]
+    org: acme
+    repos: [repos/payments, repos/web, repos/billing-worker]
 """)
     print(f"demo ready: org-code-graph sync -c {root / 'org-code-graph.yaml'}")
 

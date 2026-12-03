@@ -189,3 +189,52 @@ def test_mcp_stdio_end_to_end(seeded):
 
     out = anyio.run(go)
     assert out["results"][0]["name"] == "retry_payment"
+
+
+def test_viz_presets_and_custom_query(seeded, tmp_path):
+    from org_code_graph.viz import PRESETS, write_view
+
+    cfg = load_config(seeded)
+    with open_app(cfg) as a:
+        params = {"repo": "payments", "branch": None, "limit": 500,
+                  "ids": [h["id"] for h in a.search("retry failed payment", top_k=2)]}
+        with pytest.raises(ValueError):  # a single repo shares nothing with others
+            write_view(a.db, tmp_path / "shared.html", preset="shared", params=params)
+        for name in set(PRESETS) - {"shared"}:
+            path, vg = write_view(a.db, tmp_path / f"{name}.html", preset=name, params=params)
+            page = path.read_text()
+            assert vg.nodes and "<title>" in page
+            assert '"embedding"' not in page and "body_hash" not in page
+        _, vg = write_view(a.db, tmp_path / "wip.html", preset="wip", params=params)
+        captions = {n.caption for n in vg.nodes}
+        assert "retry_payment" in captions and "retry.py" in captions and "feat/payment-retry (Alice)" in captions
+        with pytest.raises(ValueError):
+            write_view(a.db, tmp_path / "x.html", cypher="MATCH (n:Nope) RETURN n")
+
+
+def test_cli_viz(seeded, tmp_path):
+    out = tmp_path / "views" / "org.html"
+    text = invoke("viz", "org", "-c", seeded, "--out", out, "--no-open")
+    assert out.exists() and "nodes" in text
+    invoke("viz", "search", "-c", seeded, "--text", "retry failed payment", "--min-score", "0",
+           "--out", tmp_path / "s.html", "--no-open")
+    invoke("viz", "-c", seeded, "-q", "MATCH (r:Repository)-[h:HAS_BRANCH]->(b) RETURN r, h, b",
+           "--out", tmp_path / "q.html", "--no-open")
+    assert runner.invoke(cli, ["viz", "-c", str(seeded), "-q", "MATCH (n) DELETE n", "--no-open"]).exit_code == 2
+    assert runner.invoke(cli, ["viz", "repo", "-c", str(seeded), "--no-open"]).exit_code == 2
+    assert runner.invoke(cli, ["viz", "nope", "-c", str(seeded), "--no-open"]).exit_code == 2
+    assert "wip" in invoke("viz", "--list", "-c", seeded)
+
+
+def test_doctor(seeded):
+    out = invoke("doctor", "-c", seeded)
+    assert "universal-ctags" in out and "database" in out
+
+
+def test_local_source_with_org(tmp_path):
+    from org_code_graph.config import SourceConfig
+    from org_code_graph.sync.sources import resolve_source
+
+    repos = resolve_source(SourceConfig(provider="local", org="acme", repos=[str(tmp_path / "svc")]))
+    assert repos[0].full_name == "acme/svc" and repos[0].id == "local:acme/svc"
+    assert repos[0].org.id == "local:acme"

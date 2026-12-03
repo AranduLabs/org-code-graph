@@ -34,7 +34,7 @@ def _keep(repo: RepoInfo, src: SourceConfig) -> bool:
 
 def resolve_source(src: SourceConfig, provider: Provider | None = None) -> list[RepoInfo]:
     if src.provider == "local":
-        return [local_repo(r) for r in src.repos]
+        return [local_repo(r, org=src.org) for r in src.repos]
     provider = provider or make_provider(src)
     repos: list[RepoInfo] = []
     if src.org:

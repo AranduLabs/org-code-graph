@@ -252,6 +252,129 @@ def status(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
 
 
 @app.command()
+def viz(view: str = typer.Argument("org", help="Preset view (see --list)"),
+        config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+        query: Optional[str] = typer.Option(None, "--query", "-q", help="Custom read-only Cypher returning nodes/rels"),
+        text: Optional[str] = typer.Option(None, "--text", "-t", help="Search text for the `search` view"),
+        repo: Optional[str] = typer.Option(None, help="Restrict to one repository"),
+        branch: Optional[str] = typer.Option(None, help="Branch for the `repo` view"),
+        limit: int = typer.Option(500, help="Max rows of the underlying query"),
+        top_k: int = typer.Option(8, "--top-k", "-k", help="Hits for the `search` view"),
+        min_score: float = typer.Option(0.8, help="Minimum score for the `search` view"),
+        out: Optional[Path] = typer.Option(None, "--out", "-o", help="HTML output file"),
+        open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the page in the browser"),
+        list_views: bool = typer.Option(False, "--list", help="List preset views")) -> None:
+    """Interactive graph view (standalone HTML)."""
+    from org_code_graph.app import assert_read_only_cypher
+    from org_code_graph.viz import PRESETS, write_view
+
+    if list_views:
+        table = Table("view", "shows")
+        for p in PRESETS.values():
+            table.add_row(p.name, p.description + (" [needs --repo]" if p.needs_repo else ""))
+        console.print(table)
+        return
+    if query is None and view not in PRESETS:
+        err.print(f"[red]unknown view {view!r}; available: {', '.join(PRESETS)}[/red]")
+        raise typer.Exit(2)
+    if query is None and PRESETS[view].needs_repo and not repo:
+        err.print(f"[red]the `{view}` view needs --repo[/red]")
+        raise typer.Exit(2)
+    if query is None and view == "search" and not text:
+        err.print("[red]the `search` view needs --text \"what you are looking for\"[/red]")
+        raise typer.Exit(2)
+    if query is not None:
+        try:
+            assert_read_only_cypher(query)
+        except ValueError as e:
+            err.print(f"[red]{e}[/red]")
+            raise typer.Exit(2)
+    cfg = _cfg(config, db)
+    params: dict = {"repo": repo, "branch": branch, "limit": limit}
+    with _open(cfg) as a:
+        if view == "search" and query is None:
+            params["ids"] = [h["id"] for h in a.search(text, top_k=top_k, repo=repo) if h["score"] >= min_score]
+        target = out or Path(cfg.cache_dir) / "viz" / f"{'custom' if query else view}.html"
+        try:
+            path, vg = write_view(a.db, target, preset=None if query else view, cypher=query, params=params)
+        except ValueError as e:
+            err.print(f"[yellow]{e}[/yellow]")
+            raise typer.Exit(1)
+    console.print(f"[green]wrote {path}[/green] ({len(vg.nodes)} nodes, {len(vg.relationships)} relationships)")
+    if open_browser:
+        import webbrowser
+
+        webbrowser.open(path.resolve().as_uri())
+
+
+@app.command()
+def doctor(config: Optional[Path] = ConfigOpt,
+           download_model: bool = typer.Option(False, "--download-model",
+                                               help="Download/verify the embedding model now")) -> None:
+    """Check the installation (git, Universal Ctags, config, database, embedding model)."""
+    import platform
+    import shutil
+    import subprocess
+
+    from org_code_graph.parsing.ctags import CtagsNotFound, find_ctags
+
+    ok = True
+    table = Table("check", "status", "detail")
+
+    def row(name: str, good: bool, detail: str, required: bool = True) -> None:
+        nonlocal ok
+        ok = ok and (good or not required)
+        mark = "[green]ok[/green]" if good else ("[red]missing[/red]" if required else "[yellow]warn[/yellow]")
+        table.add_row(name, mark, detail)
+
+    row("python", sys.version_info >= (3, 11), f"{platform.python_version()} ({sys.executable})")
+    git_bin = shutil.which("git")
+    row("git", bool(git_bin), subprocess.run(["git", "--version"], capture_output=True, text=True).stdout.strip()
+        if git_bin else "install git")
+    cfg = _cfg(config)
+    try:
+        ctags = find_ctags(cfg.ctags_path)
+        row("universal-ctags", True, ctags)
+    except CtagsNotFound as e:
+        row("universal-ctags", False, str(e))
+    row("config", cfg.path is not None, str(cfg.path) if cfg.path else "no org-code-graph.yaml here "
+        "(run `org-code-graph init`)", required=False)
+    row("sources", bool(cfg.sources), f"{len(cfg.sources)} configured", required=False)
+    for src in cfg.sources:
+        if src.provider in {"github", "gitlab"}:
+            row(f"token {src.provider}", bool(src.token), src.token_env or f"{src.provider.upper()}_TOKEN",
+                required=False)
+    try:
+        from org_code_graph.db.client import open_db
+
+        if cfg.db_path != ":memory:" and not Path(cfg.db_path).exists():
+            raise FileNotFoundError("not created yet (run `org-code-graph sync`)")
+        with open_db(cfg.db_path, fallback_read_only=True) as g:
+            n = g.query("MATCH (s:Symbol) RETURN count(s) AS n")[0]["n"]
+        row("database", True, f"{cfg.db_path} ({n} symbols{', read-only snapshot' if g.read_only else ''})")
+    except Exception as e:  # noqa: BLE001
+        row("database", False, f"{cfg.db_path}: {e}", required=not isinstance(e, FileNotFoundError))
+    try:
+        import neo4j_viz  # noqa: F401
+
+        row("neo4j-viz", True, "graph views available", required=False)
+    except ImportError:
+        row("neo4j-viz", False, "pip install neo4j-viz (for `viz`)", required=False)
+    if download_model and cfg.embedding_backend != "hash":
+        from org_code_graph.app import make_embedder
+
+        try:
+            with console.status(f"loading {cfg.embedding_model}…"):
+                dim = len(make_embedder(cfg).embed(["hello"])[0])
+            row("embedding model", True, f"{cfg.embedding_model} ({dim} dims)")
+        except Exception as e:  # noqa: BLE001
+            row("embedding model", False, str(e))
+    console.print(table)
+    if not ok:
+        raise typer.Exit(1)
+
+
+@app.command()
 def serve(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
           sync_interval: Optional[str] = typer.Option(None, "--sync-interval",
                                                       help="Run periodic sync in-process (e.g. 15m)")) -> None:
