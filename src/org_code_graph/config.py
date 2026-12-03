@@ -11,6 +11,9 @@ from typing import Any
 import yaml
 
 DEFAULT_CONFIG_FILE = "org-code-graph.yaml"
+# long-lived branches that are not work in progress (excluded from overlap detection)
+DEFAULT_IGNORE_BRANCHES = ("stable", "*-stable", "*-maintenance", "maintenance/*", "release", "release/*",
+                           "release-*", "releases/*", "gh-pages", "dependabot/*", "renovate/*")
 
 
 @dataclass
@@ -39,6 +42,7 @@ class Config:
     sync_interval_minutes: float = 15
     max_file_kb: int = 512
     prune_missing_repos: bool = False
+    overlap_ignore_branches: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE_BRANCHES))
     embedding_backend: str = "fastembed"  # fastembed | hash (offline/testing)
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     ctags_path: str | None = None
@@ -80,12 +84,15 @@ def load_config(path: str | Path | None = None) -> Config:
     db = raw.get("database") or {}
     sync = raw.get("sync") or {}
     emb = raw.get("embeddings") or {}
+    overlap = raw.get("overlap") or {}
     cfg = Config(
         db_path=rel(os.environ.get("ORG_CODE_GRAPH_DB") or db.get("path") or ".org-code-graph/graph"),
         cache_dir=rel(os.environ.get("ORG_CODE_GRAPH_CACHE") or raw.get("cache_dir") or ".org-code-graph"),
         sync_interval_minutes=parse_interval(sync.get("interval_minutes", sync.get("interval", 15))) or 15,
         max_file_kb=int(sync.get("max_file_kb", 512)),
         prune_missing_repos=bool(sync.get("prune_missing_repos", False)),
+        overlap_ignore_branches=[str(b) for b in overlap["ignore_branches"]] if overlap.get("ignore_branches")
+        is not None else list(DEFAULT_IGNORE_BRANCHES),
         embedding_backend=emb.get("backend", "fastembed"),
         embedding_model=emb.get("model", "BAAI/bge-small-en-v1.5"),
         ctags_path=raw.get("ctags_path"),
@@ -122,6 +129,12 @@ sync:
   interval_minutes: 15         # used by `watch` and `serve --sync-interval`
   max_file_kb: 512             # skip larger files
   prune_missing_repos: false   # drop repos no longer returned by the sources
+
+overlap:
+  # Long-lived branches that are NOT work in progress: excluded from `overlap`, the MCP
+  # `check_branch_overlap` tool and `viz wip`. Shell-style globs; use [] to consider every branch.
+  ignore_branches: [stable, "*-stable", "*-maintenance", "maintenance/*", release, "release/*",
+                    "release-*", "releases/*", gh-pages, "dependabot/*", "renovate/*"]
 
 # ctags_path: /opt/homebrew/bin/ctags   # Universal Ctags (auto-detected)
 

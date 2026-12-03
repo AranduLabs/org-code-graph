@@ -189,3 +189,38 @@ sources:
     assert parse_interval("1h") == 60 and parse_interval("90s") == 1.5
     with pytest.raises(ValueError):
         parse_interval("soon")
+
+
+def test_overlap_ignores_long_lived_branches(tmp_path, db, embedder):
+    from org_code_graph.db.queries import branch_globs_to_regex
+
+    assert branch_globs_to_regex(["stable", "*-maintenance", "release/*", "v1.?"]) == \
+        ["^stable$", "^.*\\-maintenance$", "^release/.*$", "^v1\\..$"]
+
+    repo = TempRepo(tmp_path / "lib")
+    repo.commit({"core.py": "def parse_args(argv):\n    '''Parse command line arguments.'''\n    return argv\n"})
+    for branch, author in [("stable", "Maint"), ("0.6-maintenance", "Maint"), ("feat/new-parser", "Ann")]:
+        repo.checkout(branch, create=True)
+        repo.commit({"core.py": "def parse_args(argv):\n    '''Parse command line arguments.'''\n"
+                                f"    return list(argv)  # {branch}\n"}, author=author)
+        repo.checkout("main")
+    SyncEngine(db, embedder, tmp_path / "cache").sync([local_repo(repo.url, "acme/lib")])
+    vec = embedder.embed_query("parse command line arguments")
+
+    every = queries.check_branch_overlap(db, vec, top_k=5)
+    assert {l["branch"] for h in every for l in h["locations"]} == {"stable", "0.6-maintenance", "feat/new-parser"}
+    from org_code_graph.config import DEFAULT_IGNORE_BRANCHES
+    wip = queries.check_branch_overlap(db, vec, top_k=5, ignore_branches=DEFAULT_IGNORE_BRANCHES)
+    assert {l["branch"] for h in wip for l in h["locations"]} == {"feat/new-parser"}
+
+
+def test_overlap_ignore_config(tmp_path):
+    from org_code_graph.config import DEFAULT_IGNORE_BRANCHES
+
+    cfg_file = tmp_path / "c.yaml"
+    cfg_file.write_text("sources: []\n")
+    assert load_config(cfg_file).overlap_ignore_branches == list(DEFAULT_IGNORE_BRANCHES)
+    cfg_file.write_text("overlap: {ignore_branches: ['legacy/*']}\n")
+    assert load_config(cfg_file).overlap_ignore_branches == ["legacy/*"]
+    cfg_file.write_text("overlap: {ignore_branches: []}\n")
+    assert load_config(cfg_file).overlap_ignore_branches == []

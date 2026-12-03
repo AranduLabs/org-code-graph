@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 from org_code_graph.db.client import GraphDB, Tx
@@ -203,17 +204,29 @@ def find_similar_implementations(db: GraphDB, vector: list[float], top_k: int = 
     return _group(db.query(q, params), top_k)
 
 
+def branch_globs_to_regex(globs: Iterable[str] | None) -> list[str]:
+    """Shell-style branch patterns (``stable``, ``*-maintenance``, ``release/*``) -> anchored regexes for ``=~``."""
+    out = []
+    for g in globs or []:
+        g = g.strip()
+        if g:
+            out.append("^" + "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in g) + "$")
+    return out
+
+
 def check_branch_overlap(db: GraphDB, vector: list[float], top_k: int = 10, repo: str | None = None,
                          language: str | None = None, topic: str | None = None,
-                         min_score: float = 0.0, oversample: int = 10) -> list[dict[str, Any]]:
+                         min_score: float = 0.0, oversample: int = 10,
+                         ignore_branches: Iterable[str] | None = None) -> list[dict[str, Any]]:
     """Symbols that exist on a non-default branch but not (identically) on the repo's default branch.
 
     ``status`` is "modified" when the default branch has a symbol with the same qualified name
-    but a different body, else "new".
+    but a different body, else "new". ``ignore_branches`` are glob patterns of long-lived branches
+    (e.g. ``stable``, ``*-maintenance``) that are not work in progress.
     """
     q = (f"MATCH (s:Symbol) SEARCH s IN (VECTOR INDEX {VECTOR_INDEX} FOR $v LIMIT $k) SCORE AS score "
          f"WITH s, score WHERE score >= $min_score {_SEARCH_FILTERS}"
-         "  AND NOT b.is_default "
+         "  AND NOT b.is_default AND NONE(p IN $ignore WHERE b.name =~ p) "
          "  AND NOT EXISTS { MATCH (r)-[:HAS_BRANCH]->(d:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s2:Symbol) "
          "                   WHERE d.is_default AND s2.body_hash = s.body_hash } "
          "WITH s, score, f, r, b, c, "
@@ -222,7 +235,7 @@ def check_branch_overlap(db: GraphDB, vector: list[float], top_k: int = 10, repo
          "          THEN 'modified' ELSE 'new' END AS status "
          f"{_RETURN}, status ORDER BY score DESC")
     params = {"v": vector, "k": max(top_k * oversample, 50), "min_score": min_score,
-              **_filter_params(repo, language, topic)}
+              "ignore": branch_globs_to_regex(ignore_branches), **_filter_params(repo, language, topic)}
     return _group(db.query(q, params), top_k)
 
 

@@ -14,6 +14,12 @@ sync:
   max_file_kb: 512             # skip larger files
   prune_missing_repos: false   # drop repos no longer returned by the sources
 
+overlap:
+  # Long-lived branches that are NOT work in progress: excluded from `overlap`, the MCP
+  # `check_branch_overlap` tool and `viz wip`. Shell-style globs; use [] to consider every branch.
+  ignore_branches: [stable, "*-stable", "*-maintenance", "maintenance/*", release, "release/*",
+                    "release-*", "releases/*", gh-pages, "dependabot/*", "renovate/*"]
+
 # ctags_path: /opt/homebrew/bin/ctags   # Universal Ctags (auto-detected)
 
 sources:

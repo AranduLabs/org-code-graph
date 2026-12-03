@@ -56,9 +56,10 @@ PRESETS: dict[str, Preset] = {p.name: p for p in [
                OPTIONAL MATCH (o:Organization)-[w:OWNS]->(r)
                RETURN o, w, r, hb, b LIMIT $limit"""),
     Preset("wip", "Work in progress on feature branches",
-           "Symbols that are new or modified on non-default branches (not identical on the default branch).",
+           "Symbols that are new or modified on feature branches (not identical on the default branch; "
+           "long-lived branches in overlap.ignore_branches are skipped).",
            f"""MATCH (r:Repository)-[hb:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(f:FileBlob)-[d:DEFINES]->(s:Symbol)
-               WHERE NOT b.is_default AND {_REPO_FILTER}
+               WHERE NOT b.is_default AND {_REPO_FILTER} AND NONE(p IN $ignore WHERE b.name =~ p)
                  AND NOT EXISTS {{ MATCH (r)-[:HAS_BRANCH]->(m:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s2:Symbol)
                                   WHERE m.is_default AND s2.body_hash = s.body_hash }}
                OPTIONAL MATCH (o:Organization)-[w:OWNS]->(r)
@@ -159,6 +160,7 @@ def write_view(db: GraphDB, out: str | Path, preset: str | None = None, cypher: 
         cypher, title, subtitle = p.cypher, title or p.title, p.description
     else:
         title, subtitle = title or "Custom query", cypher.strip().splitlines()[0][:120]
+    params = {"repo": None, "branch": None, "limit": 500, "ids": [], "ignore": [], **(params or {})}
     vg = build_graph(db, cypher, params)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)

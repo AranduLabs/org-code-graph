@@ -238,3 +238,20 @@ def test_local_source_with_org(tmp_path):
     repos = resolve_source(SourceConfig(provider="local", org="acme", repos=[str(tmp_path / "svc")]))
     assert repos[0].full_name == "acme/svc" and repos[0].id == "local:acme/svc"
     assert repos[0].org.id == "local:acme"
+
+
+def test_cli_overlap_skips_long_lived_branches(workspace):
+    repo_path = load_config(workspace).sources[0].repos[0]
+    repo = TempRepo.__new__(TempRepo)
+    repo.path = __import__("pathlib").Path(repo_path)
+    repo.checkout("stable", create=True)
+    repo.commit({"retry.py": RETRY.replace("attempts=3", "attempts=4")}, "backport", author="Maint")
+    repo.checkout("main")
+    invoke("sync", "-c", workspace)
+    q = ("overlap", "retry failed payment", "-c", workspace, "--min-score", "0", "--json")
+    branches = {l["branch"] for h in json.loads(invoke(*q)) for l in h["locations"]}
+    assert "stable" not in branches and "feat/payment-retry" in branches
+    branches = {l["branch"] for h in json.loads(invoke(*q, "--all-branches")) for l in h["locations"]}
+    assert "stable" in branches
+    branches = {l["branch"] for h in json.loads(invoke(*q, "--ignore-branch", "feat/*")) for l in h["locations"]}
+    assert not branches

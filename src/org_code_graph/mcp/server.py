@@ -60,9 +60,10 @@ class OrgCodeGraphTools:
         return {"query": query, "count": len(hits), "results": to_jsonable(hits)}
 
     def check_branch_overlap(self, query: str, repo: str | None = None, language: str | None = None,
-                             topic: str | None = None, top_k: int = 10, min_score: float = 0.8) -> dict:
+                             topic: str | None = None, top_k: int = 10, min_score: float = 0.8,
+                             include_long_lived_branches: bool = False) -> dict:
         hits = self.app.overlap(query, top_k=top_k, repo=repo, language=language, topic=topic,
-                                min_score=min_score)
+                                min_score=min_score, ignore_branches=[] if include_long_lived_branches else None)
         summary = [
             f"{h['qualified_name']} ({h['kind']}) in {h['repo']} on "
             + ", ".join(f"{l['branch']} by {l.get('author') or '?'} [{l.get('status')}]" for l in h["locations"])
@@ -130,11 +131,14 @@ def build_server(tools: OrgCodeGraphTools):
 
     @server.tool(description="Detect work in progress on OTHER branches that overlaps with what you are about "
                              "to build: returns symbols that are new or modified on non-default branches "
-                             "(not on the default branch), with branch name, author, last update and score.")
+                             "(not on the default branch), with branch name, author, last update and score. "
+                             "Long-lived branches (stable, *-maintenance, release/*) are skipped unless "
+                             "include_long_lived_branches=true.")
     async def check_branch_overlap(query: str, repo: str | None = None, language: str | None = None,
-                                   topic: str | None = None, top_k: int = 10, min_score: float = 0.8) -> str:
+                                   topic: str | None = None, top_k: int = 10, min_score: float = 0.8,
+                                   include_long_lived_branches: bool = False) -> str:
         return await _run(tools.check_branch_overlap, query, repo=repo, language=language, topic=topic,
-                          top_k=top_k, min_score=min_score)
+                          top_k=top_k, min_score=min_score, include_long_lived_branches=include_long_lived_branches)
 
     @server.tool(description="Files and top-level symbols of a repository branch (default branch if omitted), "
                              "plus the list of active branches with authors.")

@@ -205,10 +205,20 @@ def overlap(query: str, config: Optional[Path] = ConfigOpt, db: Optional[str] = 
             repo: Optional[str] = None, language: Optional[str] = None, topic: Optional[str] = None,
             top_k: int = typer.Option(10, "--top-k", "-k"),
             min_score: float = typer.Option(0.8, help="Relate cosine score (0..1, 0.5 = unrelated)"),
+            ignore_branch: list[str] = typer.Option([], "--ignore-branch",
+                                                    help="Extra branch glob to skip (repeatable), e.g. 'legacy/*'"),
+            all_branches: bool = typer.Option(False, "--all-branches",
+                                              help="Also consider long-lived branches (stable, *-maintenance, …)"),
             as_json: bool = typer.Option(False, "--json")) -> None:
-    """Is someone already building this on another branch?"""
-    with _open(_cfg(config, db)) as a:
-        hits = a.overlap(query, top_k=top_k, repo=repo, language=language, topic=topic, min_score=min_score)
+    """Is someone already building this on another branch?
+
+    Long-lived branches listed in `overlap.ignore_branches` (stable, *-maintenance, release/*, …) are skipped.
+    """
+    cfg = _cfg(config, db)
+    ignore = [] if all_branches else [*cfg.overlap_ignore_branches, *ignore_branch]
+    with _open(cfg) as a:
+        hits = a.overlap(query, top_k=top_k, repo=repo, language=language, topic=topic, min_score=min_score,
+                         ignore_branches=ignore)
     if as_json:
         print(json.dumps(hits, default=str, indent=1))
         return
@@ -290,7 +300,10 @@ def viz(view: str = typer.Argument("org", help="Preset view (see --list)"),
             err.print(f"[red]{e}[/red]")
             raise typer.Exit(2)
     cfg = _cfg(config, db)
-    params: dict = {"repo": repo, "branch": branch, "limit": limit}
+    from org_code_graph.db.queries import branch_globs_to_regex
+
+    params: dict = {"repo": repo, "branch": branch, "limit": limit,
+                    "ignore": branch_globs_to_regex(cfg.overlap_ignore_branches)}
     with _open(cfg) as a:
         if view == "search" and query is None:
             params["ids"] = [h["id"] for h in a.search(text, top_k=top_k, repo=repo) if h["score"] >= min_score]

@@ -26,6 +26,9 @@ only NEW blob SHAs ──► ctags (batched) ──► docstrings/comments ─�
 * **Overlap = new or modified work:** a symbol counts as overlap when it is reachable from a non-default branch and no
   symbol with the same body hash exists on the repo's default branch. Each hit is tagged `new` or `modified`, with the
   branch, its author and the date of its last commit.
+  Long-lived branches that are not work in progress (`stable`, `*-maintenance`, `release/*`, `gh-pages`,
+  `dependabot/*`, …) are skipped; tune the list with `overlap.ignore_branches` in `org-code-graph.yaml`
+  (`[]` = consider every branch), or per call with `overlap --ignore-branch 'legacy/*'` / `--all-branches`.
 
 ### Graph schema
 
@@ -106,7 +109,7 @@ Environment overrides:
 | `org-code-graph sync [--provider github --org acme] [--repo owner/name] [--only repo]` | one-shot incremental sync |
 | `org-code-graph watch [--interval 15m]` | periodic sync with diff logs |
 | `org-code-graph search "retry failed payment" [--repo] [--language] [--topic] [--branches all\|main\|non-default]` | semantic search |
-| `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8]` | similar work on other branches |
+| `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8] [--ignore-branch G] [--all-branches]` | similar work on feature branches |
 | `org-code-graph repos [--language] [--topic]` | discover repositories |
 | `org-code-graph status` | counts + last sync |
 | `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |

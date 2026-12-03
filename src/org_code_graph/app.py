@@ -69,10 +69,13 @@ class App:
                                                     topic=topic, branches=branches)
 
     def overlap(self, query: str, top_k: int = 10, repo: str | None = None, language: str | None = None,
-                topic: str | None = None, min_score: float = 0.0) -> list[dict[str, Any]]:
+                topic: str | None = None, min_score: float = 0.0,
+                ignore_branches: list[str] | None = None) -> list[dict[str, Any]]:
+        """``ignore_branches=None`` uses the config's ``overlap.ignore_branches``; ``[]`` considers every branch."""
         vec = self.embedder.embed_query(query)
+        ignore = self.cfg.overlap_ignore_branches if ignore_branches is None else ignore_branches
         return queries.check_branch_overlap(self.db, vec, top_k=top_k, repo=repo, language=language,
-                                            topic=topic, min_score=min_score)
+                                            topic=topic, min_score=min_score, ignore_branches=ignore)
 
 
 def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:
