@@ -26,6 +26,7 @@ The master plan (`codegraph_master_prompt.md`) holds, with the adjustments below
 | 8 | Cosine score | Relate returns cosine in 0..1 (0.5 = orthogonal) | Thresholds expressed in Relate's scale; documented in README. |
 | 9 | `ctags` on PATH | macOS ships BSD ctags first on PATH | `ctags` binary resolved via config/`ORG_CODE_GRAPH_CTAGS`, else first one whose `--version` says "Universal Ctags". |
 | 10 | Lists in properties | Lists cannot hold `null` or mixed types | Sanitize properties before writes. |
+| 11 | Index ctags `namespace` kinds | Python `import typing as t` is reported as `namespace` with a `nameref` (`module:typing`): aliases became symbols, with an inferred end line and the next class's docstring | Drop tags with a `nameref`, a non-`def` role or an `import`/`from` pattern in every language. The store records an index version (`(:OrgCodeGraphMeta {key:'index'}).version`); older stores warn and `sync --reindex` re-parses every referenced blob, since content-addressed blobs are never re-parsed otherwise. |
 
 ## Identity scheme
 - `Organization.id` = `{provider}:{org}`; `Repository.id` = `{provider}:{full_name}`; `Branch.id` = `{repo_id}@{branch}`

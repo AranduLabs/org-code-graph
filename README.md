@@ -107,9 +107,12 @@ Environment overrides:
 |---|---|
 | `org-code-graph init` | scaffold `org-code-graph.yaml` |
 | `org-code-graph sync [--provider github --org acme] [--repo owner/name] [--only repo]` | one-shot incremental sync |
+| `org-code-graph sync --reindex` | re-parse and re-embed every blob with the current parser (after upgrades, see below) |
 | `org-code-graph watch [--interval 15m]` | periodic sync with diff logs |
 | `org-code-graph search "retry failed payment" [--repo] [--language] [--topic] [--branches all\|main\|non-default]` | semantic search |
 | `org-code-graph overlap "retry failed payment" [--repo] [--min-score 0.8] [--ignore-branch G] [--all-branches]` | similar work on feature branches |
+| `org-code-graph show <symbol-id> [-C 3] [--max-lines 200]` | print one symbol's source from the local mirror (ids come from `search --json`) |
+| `org-code-graph show --repo pallets/flask --path src/flask/app.py --name Flask.route [--branch B]` | same, by repo + path + qualified name |
 | `org-code-graph repos [--language] [--topic]` | discover repositories |
 | `org-code-graph status` | counts + last sync |
 | `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |
@@ -119,6 +122,12 @@ Environment overrides:
 
 All query commands take `--json`. Scores use Relate's cosine scale (0..1, **0.5 = unrelated**); with bge-small, real
 overlaps score ≈ 0.85–0.95 and unrelated code ≈ 0.70–0.78, hence the `0.8` default.
+Search and overlap return one result per symbol: the same function on several branches, or in several versions of
+the file, is grouped into a single hit with a list of locations.
+
+**Upgrading.** Files are content-addressed, so a normal `sync` never re-parses a file it has already indexed. When
+an upgrade changes what the parser extracts (the database records an *index version*), `status`, `doctor` and every
+command warn: run `org-code-graph sync --reindex` once (about as long as the first sync) to rebuild all symbols.
 
 ## Sharing a database with a teammate
 
@@ -167,9 +176,18 @@ generate a page without opening it.
 
 ## MCP server (for coding agents)
 
-Tools: `discover_repos`, `find_similar_implementations`, `check_branch_overlap`, `get_repo_structure`,
-`trigger_sync`, `run_cypher` (read-only: write clauses are rejected and the query runs in a transaction that is
-always rolled back), `status`.
+| Tool | |
+|---|---|
+| `find_similar_implementations(query, top_k, repo, language, topic, include_feature_branches)` | semantic search: one hit per symbol with `id`, signature, short docstring, lines and branch/path locations |
+| `check_branch_overlap(query, repo, …, min_score=0.8, include_long_lived_branches)` | symbols new or modified on other branches, with author, date and `new`/`modified` status |
+| `get_symbol_source(id \| repo+path+name, branch, context, max_lines=200)` | the source of one symbol, read from the local bare mirror (`git cat-file`, no checkout) |
+| `get_repo_structure(repo, branch, path_prefix, detail, include_tests, max_files)` | files + symbols of a branch; `detail` = `files` \| `outline` (default, top-level only) \| `full` (methods nested) |
+| `discover_repos(language, topic)` | indexed repositories |
+| `run_cypher(query, params)` | read-only Cypher: write clauses are rejected and the query runs in a transaction that is always rolled back |
+| `trigger_sync(repo)`, `status()` | sync now; counts, last sync, index version and warnings |
+
+Results are compact JSON (no indentation, empty fields omitted, descriptions cut at 200 chars, at most 5 locations
+per hit plus `more_locations`). `get_symbol_source` needs the bare mirrors, so after `import` run `sync` once.
 
 **Claude Code**
 
@@ -194,8 +212,22 @@ or `.mcp.json`:
     "command": ["/abs/path/.venv/bin/org-code-graph", "serve", "-c", "/abs/path/org-code-graph.yaml"] } } }
 ```
 
-Suggested agent rule (CLAUDE.md / AGENTS.md): *"Before implementing a new function, call `find_similar_implementations`
-and `check_branch_overlap` with a one-line description of it; reuse or coordinate instead of duplicating."*
+### Using it from an agent
+
+The server's instructions teach this workflow; it is also a good rule for CLAUDE.md / AGENTS.md:
+
+1. **Before implementing** a function or feature: `find_similar_implementations` with a one-line description,
+   then `check_branch_overlap`. Reuse what exists; coordinate with the author of an overlapping branch.
+2. **To understand code**: search, then `get_symbol_source` on the result `id`s you need, instead of reading whole
+   files (a method is a few hundred tokens; its file can be tens of thousands).
+3. **To orient in a repo**: `get_repo_structure` with `path_prefix` (e.g. `src/flask/`) and the default
+   `detail="outline"`; `detail="files"` is the cheapest overview.
+4. **Aggregate questions** ("which files define the most classes", "who has open branches"): `run_cypher`, e.g.
+   `MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch) WHERE NOT b.is_default RETURN b.author AS author, collect(r.full_name + ':' + b.name) AS branches`.
+
+On the pallets org (11 repos), compared with the first version of the tools: a top-5 search answer went from ~1,200
+to ~730 tokens, an overlap check from ~2,100 to ~1,550 and the structure of `pallets/flask` from ~26,000 to
+~6,100 (default `outline`, tests skipped).
 
 ## 2-minute demo
 

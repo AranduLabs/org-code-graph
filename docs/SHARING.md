@@ -156,6 +156,8 @@ org-code-graph import ARCHIVE [-c CONFIG] [--db PATH] [--force] [--write-config 
 | `org-code-graph.yaml exists: use --force to overwrite it` | You asked for `--write-config` and a config already exists | Drop `--write-config` to keep yours, or add `--force` |
 | `warning: the export was embedded with X but your config uses Y` | Your `embeddings` setting differs from the exporter's: searches would compare incompatible vectors | Set `embeddings.backend` / `embeddings.model` in `org-code-graph.yaml` to the values in the warning |
 | `warning: exported with relate-db A, you have B` (or org-code-graph) | Different versions on each side | Usually fine; if `status` or `sync` fails, update both sides to the same version (`./install.sh`) |
+| `warning: the index was built with parser version N (current: M) … run org-code-graph sync --reindex` | The export was indexed by an older org-code-graph whose parser stored some stale symbols | Run `org-code-graph sync --reindex` once (re-parses every file, about as long as a first sync) |
+| `get_symbol_source` / `show`: `no local mirror holds this file … run org-code-graph sync` | The import brings the graph, not the git mirrors the source is read from | Run `org-code-graph sync` once |
 | `… is not an org-code-graph export` / `unsupported export format` | The file is not an export, is truncated, or comes from an incompatible version | Ask for the file again; check it was fully downloaded |
 | `unsafe path in archive` / `unsupported entry in archive` | The archive was modified or built by hand | Do not use it; ask for a fresh export |
 | `this export is a single-file .rl store: point --db to a path ending in .rl` | The exporter uses a single-file `.rl` database | Import with `--db .org-code-graph/graph.rl` |
