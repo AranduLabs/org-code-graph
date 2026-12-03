@@ -12,6 +12,13 @@ from org_code_graph.parsing.ctags import ParsedFile, ParsedSymbol, parse_files
 from org_code_graph.parsing.embeddings import Embedder
 
 
+# Bump when parsing/indexing changes what gets stored for a blob; older databases then need
+# `org-code-graph sync --reindex` (blobs are content-addressed, so a normal sync never re-parses them).
+#   1: initial
+#   2: import statements / aliases are no longer indexed as symbols
+INDEX_VERSION = 2
+
+
 @dataclass
 class BlobInput:
     sha: str
@@ -50,8 +57,11 @@ def build_records(blob: BlobInput, parsed: ParsedFile) -> dict:
 
 
 def index_blobs(db: GraphDB, embedder: Embedder, blobs: list[BlobInput],
-                batch_size: int = 200, ctags: str | None = None) -> tuple[int, int]:
-    """Parse, embed and upsert ``blobs``. Returns (blobs_indexed, symbols_indexed)."""
+                batch_size: int = 200, ctags: str | None = None, replace: bool = False) -> tuple[int, int]:
+    """Parse, embed and upsert ``blobs``. Returns (blobs_indexed, symbols_indexed).
+
+    ``replace`` deletes the blobs' previous symbols first (re-indexing with a newer parser).
+    """
     n_blobs = n_syms = 0
     for i in range(0, len(blobs), batch_size):
         batch = blobs[i : i + batch_size]
@@ -61,6 +71,6 @@ def index_blobs(db: GraphDB, embedder: Embedder, blobs: list[BlobInput],
         vectors = embedder.embed([s.pop("_text") for s in all_syms])
         for s, v in zip(all_syms, vectors):
             s["embedding"] = v
-        n_syms += db.transaction(lambda tx: queries.upsert_blobs(tx, records))
+        n_syms += db.transaction(lambda tx: queries.upsert_blobs(tx, records, replace=replace))
         n_blobs += len(batch)
     return n_blobs, n_syms

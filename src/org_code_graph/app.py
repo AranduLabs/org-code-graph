@@ -14,6 +14,7 @@ from org_code_graph.db.schema import ensure_schema
 from org_code_graph.git.providers.base import RepoInfo
 from org_code_graph.parsing.embeddings import Embedder, FastEmbedder, HashEmbedder
 from org_code_graph.sync.engine import SyncEngine, SyncReport
+from org_code_graph.sync.indexer import INDEX_VERSION
 from org_code_graph.sync.sources import resolve_repos, resolve_source
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,11 @@ class App:
     embedder: Embedder
     engine: SyncEngine | None = None
     warnings: list[str] = field(default_factory=list)
+    index_version: int = INDEX_VERSION
+
+    @property
+    def index_outdated(self) -> bool:
+        return self.index_version < INDEX_VERSION
 
     @property
     def read_only(self) -> bool:
@@ -48,7 +54,8 @@ class App:
 
     # -- sync ------------------------------------------------------------------
     def sync(self, only: str | None = None, sources: list[SourceConfig] | None = None,
-             repos: list[RepoInfo] | None = None) -> SyncReport:
+             repos: list[RepoInfo] | None = None, reindex: bool = False) -> SyncReport:
+        """Incremental sync; ``reindex`` re-parses every referenced blob with the current parser."""
         if self.engine is None:
             raise RuntimeError("database is open read-only (another process holds the writer); sync unavailable")
         if repos is None:
@@ -58,8 +65,13 @@ class App:
                     repos = [r for r in repos if only in (r.id, r.name, r.full_name)]
             else:
                 repos = resolve_repos(self.cfg, only=only)
-        prune = self.cfg.prune_missing_repos and only is None and sources is None
-        return self.engine.sync(repos, prune_missing_repos=prune)
+        full = only is None and sources is None
+        report = self.engine.sync(repos, prune_missing_repos=self.cfg.prune_missing_repos and full, reindex=reindex)
+        if reindex and full and not report.errors:
+            queries.set_index_version(self.db, INDEX_VERSION)
+            self.index_version = INDEX_VERSION
+            self.warnings = [w for w in self.warnings if "--reindex" not in w]
+        return report
 
     # -- queries -----------------------------------------------------------------
     def search(self, query: str, top_k: int = 10, repo: str | None = None, language: str | None = None,
@@ -83,6 +95,11 @@ def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:
     return {"backend": cfg.embedding_backend, "model": model, "dim": embedder.dim}
 
 
+def index_outdated_message(version: int) -> str:
+    return (f"the index was built with parser version {version} (current: {INDEX_VERSION}); some symbols are stale "
+            "(e.g. import aliases indexed as symbols): run `org-code-graph sync --reindex`")
+
+
 def open_app(cfg: Config, read_only: bool = False, fallback_read_only: bool = True,
              embedder: Embedder | None = None) -> App:
     db = open_db(cfg.db_path, read_only=read_only, fallback_read_only=fallback_read_only)
@@ -97,6 +114,14 @@ def open_app(cfg: Config, read_only: bool = False, fallback_read_only: bool = Tr
                                 max_file_bytes=cfg.max_file_kb * 1024)
     else:
         rows = db.query("MATCH (m:OrgCodeGraphMeta {key:'embedding'}) RETURN m.backend AS backend, m.model AS model")
+    version = queries.get_index_version(db)
+    if version is None:  # empty database: it will be built with the current parser
+        version = INDEX_VERSION
+        if not db.read_only:
+            queries.set_index_version(db, INDEX_VERSION)
+    app.index_version = version
+    if app.index_outdated:
+        app.warnings.append(index_outdated_message(version))
     if rows and (rows[0]["backend"], rows[0]["model"]) != (meta["backend"], meta["model"]):
         app.warnings.append(f"index was built with {rows[0]['backend']}/{rows[0]['model']} but "
                             f"queries use {meta['backend']}/{meta['model']}; results will be poor")

@@ -18,6 +18,7 @@ from org_code_graph.app import App, open_app
 from org_code_graph.config import DEFAULT_CONFIG_FILE, EXAMPLE_CONFIG, Config, SourceConfig, load_config, parse_interval
 from org_code_graph.db import queries
 from org_code_graph.sync.engine import SyncReport
+from org_code_graph.sync.indexer import INDEX_VERSION
 from org_code_graph.sync.scheduler import PeriodicSync
 
 app = typer.Typer(help="org-code-graph — multi-repo, multi-branch code intelligence on Relate.",
@@ -58,8 +59,10 @@ def _print_report(report: SyncReport) -> None:
     for label, value in [
         ("repos checked", report.repos_checked), ("branches updated", report.branches_updated),
         ("branches unchanged", report.branches_unchanged), ("branches pruned", report.branches_pruned),
-        ("new blobs indexed", report.blobs_indexed), ("new symbols", report.symbols_indexed),
-        ("orphan blobs pruned", report.orphan_blobs_pruned), ("duration", f"{report.duration_s}s"),
+        ("blobs re-indexed" if report.reindex else "new blobs indexed", report.blobs_indexed),
+        ("symbols written" if report.reindex else "new symbols", report.symbols_indexed),
+        ("orphan blobs pruned", report.orphan_blobs_pruned),
+        ("orphan symbols pruned", report.orphan_symbols_pruned), ("duration", f"{report.duration_s}s"),
     ]:
         table.add_row(label, str(value))
     console.print(table)
@@ -86,8 +89,11 @@ def sync(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
          user: Optional[str] = typer.Option(None, help="GitHub/GitLab user"),
          repo: list[str] = typer.Option([], "--repo", help="owner/name, URL or local path (repeatable)"),
          only: Optional[str] = typer.Option(None, help="Only sync this repo (name or full name)"),
+         reindex: bool = typer.Option(False, "--reindex",
+                                      help="Re-parse and re-embed every blob with the current parser, even if "
+                                           "no commit changed (needed after upgrades that change indexing)"),
          as_json: bool = typer.Option(False, "--json")) -> None:
-    """One-shot incremental sync."""
+    """One-shot incremental sync (`--reindex` rebuilds every symbol)."""
     cfg = _cfg(config, db)
     sources = None
     if provider:
@@ -114,7 +120,10 @@ def sync(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
 
         a.engine.on_event = on_event
         with console.status("syncing…") if not as_json else _nullctx():
-            report = a.sync(only=only, sources=sources)
+            report = a.sync(only=only, sources=sources, reindex=reindex)
+        if reindex and (only or sources) and not as_json:
+            err.print("[yellow]partial --reindex (--only/--provider): run a full `sync --reindex` to clear the "
+                      "index-version warning[/yellow]")
     if as_json:
         print(json.dumps(report.as_dict(), default=str))
     else:
@@ -250,6 +259,8 @@ def status(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
     cfg = _cfg(config, db)
     with _open(cfg) as a:
         st = queries.stats(a.db)
+        st["index_version"] = a.index_version
+        st["index_version_current"] = INDEX_VERSION
     if as_json:
         print(json.dumps(st, default=str))
         return
@@ -258,6 +269,10 @@ def status(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
                        ("file blobs", "FileBlob"), ("symbols", "Symbol"), ("languages", "ProgrammingLanguage"),
                        ("topics", "Topic"), ("last sync", "last_synced_at")]:
         table.add_row(label, str(st.get(key) if st.get(key) is not None else "—"))
+    outdated = st["index_version"] < INDEX_VERSION
+    table.add_row("index version", f"{st['index_version']}" + (f" [yellow](outdated, current {INDEX_VERSION}: run "
+                                                               "`org-code-graph sync --reindex`)[/yellow]"
+                                                               if outdated else ""))
     console.print(table)
 
 
@@ -367,7 +382,11 @@ def doctor(config: Optional[Path] = ConfigOpt,
             raise FileNotFoundError("not created yet (run `org-code-graph sync`)")
         with open_db(cfg.db_path, fallback_read_only=True) as g:
             n = g.query("MATCH (s:Symbol) RETURN count(s) AS n")[0]["n"]
+            version = queries.get_index_version(g) or INDEX_VERSION
         row("database", True, f"{cfg.db_path} ({n} symbols{', read-only snapshot' if g.read_only else ''})")
+        row("index version", version >= INDEX_VERSION,
+            f"{version}" if version >= INDEX_VERSION else
+            f"{version} < {INDEX_VERSION}: stale symbols, run `org-code-graph sync --reindex`", required=False)
     except Exception as e:  # noqa: BLE001
         row("database", False, f"{cfg.db_path}: {e}", required=not isinstance(e, FileNotFoundError))
     try:

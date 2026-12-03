@@ -44,6 +44,7 @@ class SyncReport:
     symbols_indexed: int = 0
     orphan_blobs_pruned: int = 0
     orphan_symbols_pruned: int = 0
+    reindex: bool = False
     errors: list[str] = field(default_factory=list)
     duration_s: float = 0.0
     details: list[dict] = field(default_factory=list)
@@ -77,22 +78,24 @@ class SyncEngine:
         self.max_file_bytes = max_file_bytes
         self.on_event = on_event or (lambda kind, data: None)
         self._lock = threading.Lock()  # one sync at a time (scheduler vs. trigger_sync)
+        self._reindex = False
+        self._reindexed: set[str] = set()  # blobs already re-parsed during the current --reindex run
 
     def mirror_path(self, repo: RepoInfo) -> Path:
         return self.cache_dir / "repos" / repo.provider / f"{repo.full_name}.git"
 
     # -- public ------------------------------------------------------------------
-    def sync(self, repos: list[RepoInfo], prune_missing_repos: bool = False) -> SyncReport:
-        report = SyncReport()
+    def sync(self, repos: list[RepoInfo], prune_missing_repos: bool = False, reindex: bool = False) -> SyncReport:
+        """Incremental sync. ``reindex`` re-parses and re-embeds every blob of every branch (replacing
+        their symbols) and rewrites all branches, even when their head commit did not move."""
+        report = SyncReport(reindex=reindex)
         start = time.monotonic()
         with self._lock:
-            for repo in repos:
-                try:
-                    self._sync_repo(repo, report)
-                except Exception as e:  # keep going on per-repo failures
-                    log.exception("sync failed for %s", repo.full_name)
-                    report.errors.append(f"{repo.full_name}: {e}")
-                    self.on_event("repo_error", {"repo": repo.full_name, "error": str(e)})
+            self._reindex, self._reindexed = reindex, set()
+            try:
+                self._sync_repos(repos, report)
+            finally:
+                self._reindex, self._reindexed = False, set()
             if prune_missing_repos:
                 self._prune_missing_repos({r.id for r in repos}, report)
             pruned = self.db.transaction(queries.prune_orphans)
@@ -102,6 +105,15 @@ class SyncEngine:
         return report
 
     # -- internals -----------------------------------------------------------------
+    def _sync_repos(self, repos: list[RepoInfo], report: SyncReport) -> None:
+        for repo in repos:
+            try:
+                self._sync_repo(repo, report)
+            except Exception as e:  # keep going on per-repo failures
+                log.exception("sync failed for %s", repo.full_name)
+                report.errors.append(f"{repo.full_name}: {e}")
+                self.on_event("repo_error", {"repo": repo.full_name, "error": str(e)})
+
     def _sync_repo(self, repo: RepoInfo, report: SyncReport) -> None:
         report.repos_checked += 1
         self.on_event("repo_start", {"repo": repo.full_name})
@@ -133,7 +145,7 @@ class SyncEngine:
             prev = stored.get(br.name)
             branch_props = {"name": br.name, "commit_sha": br.commit_sha, "is_default": br.is_default,
                             "updated_at": br.updated_at, "author": br.author, "author_email": br.author_email}
-            if prev and prev["commit_sha"] == br.commit_sha:
+            if prev and prev["commit_sha"] == br.commit_sha and not self._reindex:
                 report.branches_unchanged += 1
                 if prev.get("is_default") != br.is_default:
                     self.db.transaction(lambda tx: queries.upsert_branch(tx, repo.id, branch_props))
@@ -173,11 +185,19 @@ class SyncEngine:
         sizes = {e.sha: e for e in entries}
         existing = queries.existing_blob_shas(self.db, sizes)
         new = [sha for sha in sizes if sha not in existing]
-        if not new:
-            return 0, 0
+        n_blobs, n_syms = self._index_chunks(path, new, sizes, replace=False)
+        if self._reindex:
+            stale = [sha for sha in sizes if sha in existing and sha not in self._reindexed]
+            b, s = self._index_chunks(path, stale, sizes, replace=True)
+            n_blobs, n_syms = n_blobs + b, n_syms + s
+            self._reindexed.update(sizes)
+        return n_blobs, n_syms
+
+    def _index_chunks(self, path: Path, shas: list[str], sizes: dict[str, mirror.TreeEntry],
+                      replace: bool) -> tuple[int, int]:
         n_blobs = n_syms = 0
-        for i in range(0, len(new), 500):
-            chunk = new[i : i + 500]
+        for i in range(0, len(shas), 500):
+            chunk = shas[i : i + 500]
             contents = mirror.read_blobs(path, chunk)
             inputs, skipped = [], []
             for sha in chunk:
@@ -188,7 +208,7 @@ class SyncEngine:
                     skipped.append(sha)
                     continue
                 inputs.append(BlobInput(sha=sha, path=sizes[sha].path, content=data))
-            b, s = index_blobs(self.db, self.embedder, inputs, ctags=self.ctags)
+            b, s = index_blobs(self.db, self.embedder, inputs, ctags=self.ctags, replace=replace)
             n_blobs += b
             n_syms += s
             if skipped:  # binary blobs still exist as files of the branch

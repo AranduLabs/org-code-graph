@@ -112,13 +112,16 @@ def existing_blob_shas(db: GraphDB, shas: Iterable[str]) -> set[str]:
     return found
 
 
-def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]]) -> int:
+def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]], replace: bool = False) -> int:
     """blobs: [{sha, language, symbols: [{id, name, kind, ..., embedding, parent_id?}]}].
 
-    Returns the number of symbols written.
+    ``replace`` first deletes every Symbol the blobs defined before (re-index). Returns the number of symbols written.
     """
     if not blobs:
         return 0
+    if replace:
+        tx.run("UNWIND $shas AS sha MATCH (:FileBlob {sha:sha})-[:DEFINES]->(s:Symbol) DETACH DELETE s",
+               {"shas": [b["sha"] for b in blobs]})
     tx.run("UNWIND $blobs AS b MERGE (f:FileBlob {sha:b.sha}) SET f += b.props",
            {"blobs": [{"sha": b["sha"], "props": clean_props({"language": b.get("language")})} for b in blobs]})
     langs = [{"sha": b["sha"], "language": b["language"]} for b in blobs if b.get("language")]
@@ -307,6 +310,20 @@ def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None,
     for f in files:
         f["symbols"] = sorted([s for s in f["symbols"] if s], key=lambda s: s.get("line") or 0)
     return {"repo": info["full_name"], "branch": branch, "branches": branches, "files": files}
+
+
+# -- index metadata -------------------------------------------------------------------
+def get_index_version(db: GraphDB) -> int | None:
+    """Parser/index version the stored symbols were built with (None: empty database without metadata)."""
+    rows = db.query("MATCH (m:OrgCodeGraphMeta {key:'index'}) RETURN m.version AS v")
+    if rows and rows[0]["v"] is not None:
+        return int(rows[0]["v"])
+    # databases created before the version was tracked
+    return 1 if db.query("MATCH (s:Symbol) RETURN count(s) AS n")[0]["n"] else None
+
+
+def set_index_version(db: GraphDB, version: int) -> None:
+    db.query("MERGE (m:OrgCodeGraphMeta {key:'index'}) SET m.version = $v", {"v": version})
 
 
 def stats(db: GraphDB) -> dict[str, Any]:

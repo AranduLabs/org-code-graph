@@ -37,6 +37,9 @@ KIND_MAP = {
 _CALLABLE_VALUE_KINDS = {"constant", "variable", "property", "field"}
 _ARROW_RE = re.compile(r"=\s*(async\s+)?(\([^)]*\)|[A-Za-z_$][\w$]*)\s*(:\s*[^=]+)?=>|=\s*(async\s+)?function\b")
 
+# import statements / aliases (`import typing as t`, `import { a as b }`) are references, not definitions
+_IMPORT_RE = re.compile(r"^\s*(import|from)\s")
+
 MAX_DESCRIPTION = 600
 MAX_SIGNATURE = 240
 
@@ -146,8 +149,19 @@ def _detect_languages(binary: str, cwd: str, list_file: Path) -> dict[str, str]:
     return out
 
 
+def is_import_tag(tag: dict) -> bool:
+    """True for tags that name an import or alias rather than define something (any language)."""
+    if tag.get("nameref"):
+        return True
+    roles = tag.get("roles")
+    if roles and roles != "def":
+        return True
+    return bool(_IMPORT_RE.match(_pattern_text(tag.get("pattern", ""))))
+
+
 def _build_symbols(tags: list[dict], lines: list[str]) -> list[ParsedSymbol]:
     symbols: list[ParsedSymbol] = []
+    tags = [t for t in tags if not is_import_tag(t)]
     for tag in sorted(tags, key=lambda t: t.get("line", 0)):
         raw_kind = tag.get("kind", "")
         pattern = _pattern_text(tag.get("pattern", ""))
