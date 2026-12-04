@@ -212,6 +212,164 @@ def render_calls(result: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
+# -- review / consolidation / endpoints --------------------------------------------------------------
+_STATUS_MARK = {"added": "+", "modified": "~", "removed": "-", "moved": ">"}
+
+
+def _loc(path: str | None, start: Any = None, end: Any = None) -> str:
+    lines = _lines(start, end)
+    return f"{path}:{lines}" if lines else (path or "")
+
+
+def _id(x: dict[str, Any]) -> str:
+    return f"id={x['id']}" if x.get("id") else ""
+
+
+def render_review(result: dict[str, Any]) -> str:
+    counts = result.get("counts") or {}
+    summary = ", ".join(f"{counts[k]} {k}" for k in ("added", "modified", "removed", "moved") if counts.get(k))
+    sig = f" ({result['signature_changes']} signature)" if result.get("signature_changes") else ""
+    out = [_join(f"review {result.get('repo') or '(not indexed)'}", f"{result.get('head')} vs "
+                 f"{result.get('base')} (merge-base {result.get('merge_base')})"),
+           (f"{result.get('files_changed', 0)} files (+{result.get('lines_added', 0)} -{result.get('lines_deleted', 0)} "
+           f"lines, diff ≈{result.get('diff_tokens', 0)} tokens) -> {sum(counts.values())} symbols: "
+           f"{summary or 'none'}{sig}")]
+    for w in result.get("warnings") or []:
+        out.append(f"warning: {w}")
+    impact = result.get("impact") or []
+    if impact:
+        out.append("impact (callers on the default branch):")
+        for i in impact:
+            n_in = f", {i['callers_in_diff']} updated in diff" if i.get("callers_in_diff") else ""
+            out.append(f"  ! {i['qualified_name']} [{i['status']}] {i['risk']}: "
+                       f"{i.get('callers_outside_diff', 0)} outside diff{n_in}")
+            for c in i.get("callers") or []:
+                amb = f" (ambiguous: 1 of {c['ambiguous']})" if c.get("ambiguous") else ""
+                amb += " (its file changed, the call stayed)" if c.get("in_diff") else ""
+                out.append(f"      <- {c['qualified_name']}  {_loc(c['path'], c.get('start_line'))}{amb}  {_id(c)}")
+            if i.get("more_callers"):
+                out.append(f"      +{i['more_callers']} more")
+    dups = result.get("duplicates") or []
+    if dups:
+        out.append("duplicates (added code that already exists on a default branch):")
+        for d in dups:
+            out.append(f"  + {d['qualified_name']}  {_loc(d['path'], d.get('start_line'))}")
+            for m in d["matches"]:
+                score = "" if m["match"] != "similar" else f" {m['score']:.3f}"
+                out.append(f"      = {m['match']}{score}: {m['repo']} {m['qualified_name']}{m.get('signature') or ''}  "
+                           f"{_loc(m['path'], m.get('start_line'))}  {_id(m)}")
+    overlap = result.get("overlap") or []
+    if overlap:
+        out.append("overlap (similar work on other branches):")
+        for o in overlap:
+            out.append(f"  + {o['qualified_name']}  {o['path']}")
+            for m in o["matches"]:
+                who = ", ".join(x for x in (m.get("author"), m.get("updated_at")) if x)
+                out.append(f"      ~ {m['score']:.3f} {m['repo']}@{m['branch']} ({who}) {m.get('status') or ''} "
+                           f"{m['qualified_name']}  {m['path']}  {_id(m)}")
+    contracts = result.get("contracts") or {}
+    if contracts:
+        out.append("contracts:")
+        for e in contracts.get("exposed") or []:
+            risk = f"  ! {e['risk']}" if e.get("risk") else ""
+            out.append(f"  exposes {e['key']} [{e['status']}] {e['qualified_name']} {e['path']}{risk}")
+            for c in e.get("consumers") or []:
+                fuzzy = " (path suffix match)" if c.get("fuzzy") else ""
+                br = f"@{c['branch']}" if c.get("branch") else ""
+                out.append(f"      <- {c['repo']}{br} {c['qualified_name']}  {_loc(c['path'], c.get('start_line'))}"
+                           f"{fuzzy}  {_id(c)}")
+            if (e.get("consumer_count") or 0) > len(e.get("consumers") or []):
+                out.append(f"      +{e['consumer_count'] - len(e['consumers'])} more consumers")
+        for c in contracts.get("consumed") or []:
+            sb = c["served_by"]
+            out.append(f"  calls {c['key']} from {c['qualified_name']} -> served by {sb['repo']} "
+                       f"{sb['qualified_name']}  {sb['path']}  {_id(sb)}")
+        for c in contracts.get("consumed_unmatched") or []:
+            out.append(f"  calls {c['key']} from {c['qualified_name']} {c['path']}  ! no indexed service exposes it")
+        for c in contracts.get("consumed_unverified") or []:
+            out.append(f"  calls {c['key']} from {c['qualified_name']} {c['path']}")
+    symbols = result.get("symbols") or []
+    if symbols:
+        out.append("symbols:")
+        current = None
+        for s in symbols:
+            if s["path"] != current:
+                current = s["path"]
+                out.append(f"  {current}")
+            extra = ""
+            if s.get("old_signature") is not None:
+                extra = f"  was {s['old_signature'] or '()'}"
+            if s.get("from_path"):
+                extra = f"  from {s['from_path']}"
+            if s.get("contract_changed"):
+                extra += "  (routes changed)"
+            out.append(f"    {_STATUS_MARK.get(s['status'], '?')} {_sym(s)}  :{_lines(s.get('start_line'), s.get('end_line'))}"
+                       f"{extra}  {_id(s)}".rstrip())
+        if result.get("symbols_truncated"):
+            out.append(f"  … {result['symbols_truncated']} more symbols (raise max_symbols)")
+    if result.get("files_without_symbol_changes"):
+        out.append(f"({result['files_without_symbol_changes']} code files changed only outside functions/classes: "
+                   "constants, comments, imports)")
+    if result.get("other_files"):
+        out.append(f"({result['other_files']} non-code files changed)")
+    return "\n".join(out)
+
+
+def render_clusters(result: dict[str, Any]) -> str:
+    clusters = result.get("clusters") or []
+    head = (f"{result.get('clusters_found', 0)} duplicate clusters, ≈{result.get('duplicated_lines', 0)} duplicated "
+            f"lines ({result.get('symbols_compared', 0)} symbols compared, min_score {result.get('min_score')}, "
+            f"min_lines {result.get('min_lines')})")
+    out = [head]
+    for n, c in enumerate(clusters, 1):
+        score = f" ≥{c['min_score']:.3f}" if c.get("match") == "similar" and c.get("min_score") else ""
+        out.append(f"#{n} {c['match']}{score}  {c['size']} copies, ≈{c['duplicated_lines']} duplicated lines  "
+                   f"-> {c['suggestion']}")
+        for m in c["members"]:
+            out.append(f"    {m['repo']}  {_sym(m)}  {_loc(m['path'], m.get('start_line'), m.get('end_line'))}  {_id(m)}")
+        if c.get("more_members"):
+            out.append(f"    +{c['more_members']} more")
+    if result.get("truncated"):
+        out.append("… more clusters: raise limit or narrow with repo")
+    return "\n".join(out)
+
+
+def _site(x: dict[str, Any]) -> str:
+    br = f"@{x['branch']}" if x.get("branch") else ""
+    return f"{x['repo']}{br} {x['qualified_name']}  {_loc(x['path'], x.get('start_line'))}  {_id(x)}"
+
+
+def render_endpoints(result: dict[str, Any]) -> str:
+    if "unmatched" in result:
+        rows = result.get("unmatched") or []
+        if not rows:
+            return "every indexed client call matches an exposed endpoint"
+        out = [(f"{result.get('count', len(rows))} client call(s) to endpoints no indexed service exposes "
+               f"({result.get('exposed_endpoints', 0)} endpoints exposed):")]
+        out.extend(f"  {r['calls']}  <- {_site(r)}" for r in rows)
+        return "\n".join(out)
+    eps = result.get("endpoints") or []
+    if not eps:
+        return result.get("note") or "no endpoints"
+    out = []
+    for e in eps:
+        tag = "  (cross-repo)" if e.get("cross_repo") else ""
+        out.append(f"{e['key']}{tag}")
+        for x in e.get("exposed_by") or []:
+            out.append(f"  exposed by {_site(x)}")
+        for c in e.get("consumers") or []:
+            fuzzy = " (path suffix match)" if c.get("fuzzy") else ""
+            calls = f" calls {c['calls']}" if c.get("calls") != e["key"] else ""
+            out.append(f"  <- {_site(c)}{calls}{fuzzy}")
+        if (e.get("consumer_count") or 0) > len(e.get("consumers") or []):
+            out.append(f"  +{e['consumer_count'] - len(e['consumers'])} more consumers")
+        if not e.get("consumers"):
+            out.append("  (no indexed consumers)")
+    if result.get("truncated"):
+        out.append("… more endpoints: narrow with query, method or repo")
+    return "\n".join(out)
+
+
 # -- generic -----------------------------------------------------------------------------------
 def render_rows(result: dict[str, Any]) -> str:
     """run_cypher: tab-separated rows under a header."""
@@ -260,6 +418,9 @@ RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "get_symbol_source": _guard(render_source),
     "get_repo_structure": _guard(render_structure),
     "trace_calls": _guard(render_calls),
+    "review_changes": _guard(render_review),
+    "find_consolidation_candidates": _guard(render_clusters),
+    "trace_endpoint": _guard(render_endpoints),
     "run_cypher": _guard(render_rows, drop_empty=False),
     "trigger_sync": render_kv,
     "status": render_kv,

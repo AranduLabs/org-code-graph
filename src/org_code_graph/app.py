@@ -196,6 +196,36 @@ class App:
             out["warning"] = "this index has no call data: run `org-code-graph sync --reindex`"
         return out
 
+    # -- review / consolidation / contracts ------------------------------------------------------
+    def review_changes(self, repo: str | None = None, branch: str | None = None, path: str | None = None,
+                       base: str | None = None, duplicate_min_score: float = 0.92, overlap_min_score: float = 0.92,
+                       include_tests: bool = True, max_symbols: int = 200) -> dict[str, Any]:
+        """Symbol-level review of an indexed branch (``repo`` + ``branch``) or a local working tree (``path``)."""
+        from org_code_graph.review import review_changes
+
+        return review_changes(self, repo=repo, branch=branch, path=path, base=base,
+                              duplicate_min_score=duplicate_min_score, overlap_min_score=overlap_min_score,
+                              include_tests=include_tests, max_symbols=max_symbols)
+
+    def consolidation_candidates(self, repo: str | None = None, min_score: float = 0.93, min_lines: int = 6,
+                                 kinds: list[str] | None = None, cross_repo_only: bool = False,
+                                 include_tests: bool = False, limit: int = 20) -> dict[str, Any]:
+        from org_code_graph.consolidate import (
+            DEFAULT_KINDS,
+            find_consolidation_candidates,
+        )
+
+        return find_consolidation_candidates(self, repo=repo, min_score=min_score, min_lines=min_lines,
+                                             kinds=tuple(kinds or DEFAULT_KINDS), cross_repo_only=cross_repo_only,
+                                             include_tests=include_tests, limit=limit)
+
+    def endpoints(self, query: str | None = None, method: str | None = None, repo: str | None = None,
+                  all_branches: bool = False, unmatched: bool = False, limit: int = 50) -> dict[str, Any]:
+        from org_code_graph.endpoints import trace_endpoint
+
+        return trace_endpoint(self, query=query, method=method, repo=repo, all_branches=all_branches,
+                              unmatched=unmatched, limit=limit)
+
 
 def _embedding_meta(cfg: Config, embedder: Embedder) -> dict[str, Any]:
     model = cfg.embedding_model if cfg.embedding_backend != "hash" else "hash"
@@ -208,6 +238,10 @@ def index_outdated_message(version: int) -> str:
         missing.append("import aliases are indexed as symbols")
     if version < 3:
         missing.append("call relationships (trace_calls) are missing")
+    if version < 4:
+        missing.append("embeddings ignore function bodies; clone hashes and HTTP endpoints are missing")
+    if version < 5:
+        missing.append("C# methods with multi-line attributed parameters are missing")
     detail = f" ({'; '.join(missing)})" if missing else ""
     return (f"the index was built with parser version {version} (current: {INDEX_VERSION}){detail}: "
             "run `org-code-graph sync --reindex`")

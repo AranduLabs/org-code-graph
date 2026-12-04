@@ -310,6 +310,100 @@ def calls(symbol_id: Optional[str] = typer.Argument(None, help="Symbol id (the `
         raise typer.Exit(1)
 
 
+@app.command(epilog="Examples: org-code-graph review --path .  (your working tree, uncommitted work included)  ·  "
+                    "org-code-graph review --repo acme/api --branch feat/x  ·  pre-commit: "
+                    "org-code-graph review --path . --fail-on removed-called")
+def review(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+           path: Optional[str] = typer.Option(None, "--path", "-p", help="Local git working tree to review"),
+           repo: Optional[str] = typer.Option(None, help="Indexed repository (with --branch, or to pin --path)"),
+           branch: Optional[str] = typer.Option(None, help="Indexed branch to review (with --repo)"),
+           base: Optional[str] = typer.Option(None, help="Base ref (default: the repo's default branch)"),
+           duplicate_min_score: float = typer.Option(0.92, help="Score above which added code counts as a duplicate"),
+           overlap_min_score: float = typer.Option(0.92, help="Score above which other branches' work overlaps"),
+           no_tests: bool = typer.Option(False, "--no-tests", help="Ignore test files"),
+           max_symbols: int = typer.Option(200, help="Cap on listed symbols"),
+           fail_on: list[str] = typer.Option([], "--fail-on", help="Exit 1 when found (repeatable): "
+                                             "removed-called, signature-called, duplicate, overlap, "
+                                             "endpoint-consumed, unmatched-call"),
+           as_json: bool = typer.Option(False, "--json")) -> None:
+    """Review a change by symbol: what changed, who it breaks, what it duplicates, which endpoints it touches."""
+    from org_code_graph.mcp.render import render
+
+    if not path and not (repo and branch):
+        err.print("[red]pass --path (a working tree) or --repo and --branch[/red]")
+        raise typer.Exit(2)
+    with _open(_cfg(config, db)) as a:
+        out = a.review_changes(repo=repo, branch=branch, path=path, base=base,
+                               duplicate_min_score=duplicate_min_score, overlap_min_score=overlap_min_score,
+                               include_tests=not no_tests, max_symbols=max_symbols)
+    if as_json:
+        print(json.dumps(out, default=str, indent=1))
+    else:
+        print(render("review_changes", out))
+    if "error" in out:
+        raise typer.Exit(1)
+    failed = _review_failures(out, fail_on)
+    if failed:
+        err.print(f"[red]review failed: {', '.join(failed)}[/red]")
+        raise typer.Exit(1)
+
+
+def _review_failures(out: dict, fail_on: list[str]) -> list[str]:
+    checks = {
+        "removed-called": any(i["risk"] == "removed but still called" for i in out.get("impact") or []),
+        "signature-called": any(i["risk"].startswith("signature changed") for i in out.get("impact") or []),
+        "duplicate": bool(out.get("duplicates")),
+        "overlap": bool(out.get("overlap")),
+        "endpoint-consumed": any(e.get("risk") == "endpoint removed but still consumed"
+                                 for e in (out.get("contracts") or {}).get("exposed") or []),
+        "unmatched-call": bool((out.get("contracts") or {}).get("consumed_unmatched")),
+    }
+    unknown = [f for f in fail_on if f not in checks]
+    if unknown:
+        err.print(f"[red]unknown --fail-on value(s): {', '.join(unknown)}[/red]")
+        raise typer.Exit(2)
+    return [f for f in fail_on if checks[f]]
+
+
+@app.command(epilog="Examples: org-code-graph duplicates --cross-repo  ·  org-code-graph duplicates --repo acme/api "
+                    "--min-score 0.9 --min-lines 10")
+def duplicates(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+               repo: Optional[str] = typer.Option(None, help="Only clusters with a member in this repository"),
+               min_score: float = typer.Option(0.93, help="Similarity threshold (Relate cosine, 0.5 = unrelated)"),
+               min_lines: int = typer.Option(6, help="Ignore shorter functions"),
+               kind: list[str] = typer.Option([], "--kind", help="Symbol kinds (repeatable; default function, method)"),
+               cross_repo: bool = typer.Option(False, "--cross-repo", help="Only clusters spanning repositories"),
+               include_tests: bool = typer.Option(False, "--include-tests"),
+               limit: int = typer.Option(20, "--limit", "-n"),
+               as_json: bool = typer.Option(False, "--json")) -> None:
+    """Consolidation candidates: copies, clones and look-alike functions across the default branches."""
+    from org_code_graph.mcp.render import render
+
+    with _open(_cfg(config, db)) as a:
+        out = a.consolidation_candidates(repo=repo, min_score=min_score, min_lines=min_lines, kinds=kind or None,
+                                         cross_repo_only=cross_repo, include_tests=include_tests, limit=limit)
+    print(json.dumps(out, default=str, indent=1) if as_json else render("find_consolidation_candidates", out))
+
+
+@app.command(epilog="Examples: org-code-graph endpoints '/api/courses/{id}'  ·  org-code-graph endpoints --repo "
+                    "acme/web --unmatched")
+def endpoints(query: Optional[str] = typer.Argument(None, help="Path or fragment, e.g. /api/courses/{id} or courses"),
+              config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt,
+              method: Optional[str] = typer.Option(None, help="HTTP method"),
+              repo: Optional[str] = typer.Option(None, help="Exposed or consumed by this repository"),
+              all_branches: bool = typer.Option(False, "--all-branches", help="Include feature branches"),
+              unmatched: bool = typer.Option(False, "--unmatched", help="Client calls no indexed service exposes"),
+              limit: int = typer.Option(50, "--limit", "-n"),
+              as_json: bool = typer.Option(False, "--json")) -> None:
+    """HTTP endpoints: who exposes each route and who calls it, across repositories."""
+    from org_code_graph.mcp.render import render
+
+    with _open(_cfg(config, db)) as a:
+        out = a.endpoints(query, method=method, repo=repo, all_branches=all_branches, unmatched=unmatched,
+                          limit=limit)
+    print(json.dumps(out, default=str, indent=1) if as_json else render("trace_endpoint", out))
+
+
 @app.command()
 def repos(config: Optional[Path] = ConfigOpt, db: Optional[str] = DbOpt, language: Optional[str] = None,
           topic: Optional[str] = None, as_json: bool = typer.Option(False, "--json")) -> None:

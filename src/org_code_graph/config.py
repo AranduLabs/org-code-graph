@@ -124,6 +124,9 @@ cache_dir: .org-code-graph          # bare mirrors live in <cache_dir>/repos
 embeddings:
   backend: fastembed           # fastembed (BAAI/bge-small-en-v1.5, 384 dims) | hash (offline demo)
   model: BAAI/bge-small-en-v1.5
+  # Docstrings/comments not in English (e.g. Spanish)? Use a multilingual model (pick it before the first sync:
+  # changing the model needs a new database, or `sync --reindex` if the dimension is the same):
+  # model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 
 sync:
   interval_minutes: 15         # used by `watch` and `serve --sync-interval`

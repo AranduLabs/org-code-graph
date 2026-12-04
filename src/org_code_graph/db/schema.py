@@ -16,6 +16,7 @@ _UNIQUE = [
     ("symbol_id", "Symbol", "id"),
     ("language_name", "ProgrammingLanguage", "name"),
     ("topic_name", "Topic", "name"),
+    ("endpoint_key", "Endpoint", "key"),
 ]
 
 
@@ -34,6 +35,9 @@ def schema_statements(dim: int = EMBEDDING_DIM) -> list[str]:
     )
     # range index: call resolution looks symbols up by plain name (trace_calls)
     stmts.append("CREATE INDEX symbol_name IF NOT EXISTS FOR (s:Symbol) ON (s.name)")
+    # clone detection (review_changes, find_consolidation_candidates) and overlap
+    stmts.append("CREATE INDEX symbol_shape IF NOT EXISTS FOR (s:Symbol) ON (s.shape_hash)")
+    stmts.append("CREATE INDEX symbol_body IF NOT EXISTS FOR (s:Symbol) ON (s.body_hash)")
     return stmts
 
 

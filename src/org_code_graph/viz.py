@@ -18,10 +18,11 @@ LABEL_STYLE: dict[str, tuple[str, int]] = {
     "Symbol": ("#C990C0", 26),
     "ProgrammingLanguage": ("#57C7E3", 26),
     "Topic": ("#FFC454", 24),
+    "Endpoint": ("#F16667", 30),
 }
 _CAPTION_KEYS = {"Organization": "name", "Repository": "full_name", "Branch": "name", "Symbol": "qualified_name",
-                 "ProgrammingLanguage": "name", "Topic": "name"}
-_HIDDEN_PROPS = {"embedding", "body_hash"}
+                 "ProgrammingLanguage": "name", "Topic": "name", "Endpoint": "key"}
+_HIDDEN_PROPS = {"embedding", "body_hash", "shape_hash"}
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,13 @@ PRESETS: dict[str, Preset] = {p.name: p for p in [
                OPTIONAL MATCH (f)-[d:DEFINES]->(s:Symbol)
                OPTIONAL MATCH (s)-[co:CHILD_OF]->(p:Symbol)
                RETURN r, hb, b, c, f, d, s, co, p LIMIT $limit""", needs_repo=True),
+    Preset("contracts", "HTTP contracts between repositories",
+           "Endpoints (red) with the symbols that expose them and the symbols that call them, on default branches: "
+           "the edges that cross repositories are the front-end/back-end and service-to-service dependencies.",
+           f"""MATCH (s:Symbol)-[x:EXPOSES|CONSUMES]->(e:Endpoint)
+               MATCH (r:Repository)-[hb:HAS_BRANCH]->(b:Branch {{is_default:true}})-[c:CONTAINS_FILE]->(f:FileBlob)-[d:DEFINES]->(s)
+               WHERE {_REPO_FILTER}
+               RETURN r, hb, b, c, f, d, s, x, e LIMIT $limit"""),
     Preset("search", "Where does this live?",
            "Semantic search hits (--text) with their files, branches, repositories and organization.",
            """MATCH (r:Repository)-[hb:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(f:FileBlob)-[d:DEFINES]->(s:Symbol)

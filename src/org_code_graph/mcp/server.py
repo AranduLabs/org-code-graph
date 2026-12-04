@@ -18,16 +18,23 @@ log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
 org-code-graph indexes every active branch of the organization's repositories: functions, classes and methods
-with signatures, docstrings, embeddings and the names each one calls. Token-cheap workflow:
+with signatures, docstrings, body-aware embeddings, the names each one calls and the HTTP endpoints each one
+exposes or calls. Token-cheap workflow:
 1. Before implementing: `find_similar_implementations` (reuse what exists), then `check_branch_overlap`
    (is a colleague already building it on another branch?). Describe the feature in one line.
 2. To understand code: `get_symbol_source` on the result `id`s, then `trace_calls` on the same id to see what it
    uses (callees) and who uses it (callers). Read more source only for the nodes that matter (their `id`s are in
-   the tree). Read single symbols, not whole files.
-3. To orient: `discover_repos` -> `get_repo_structure` with `path_prefix` and detail="outline" ("files" is
+   the tree). Read single symbols, not whole files. Across services: `trace_endpoint` (who exposes a route, who
+   calls it from other repos).
+3. Before committing or reviewing a large diff: `review_changes(path=<working tree>)` (uncommitted work too) or
+   `review_changes(repo, branch)`: changed symbols instead of changed lines, callers outside the diff that break
+   or need checking, added code that duplicates existing code, overlap with other branches, endpoint consumers.
+   Read only the symbols it flags. To pay down duplication: `find_consolidation_candidates`.
+4. To orient: `discover_repos` -> `get_repo_structure` with `path_prefix` and detail="outline" ("files" is
    cheaper, "full" adds methods) -> `run_cypher` (read-only) for aggregates. Schema:
    (:Repository {full_name})-[:HAS_BRANCH]->(:Branch {name,is_default,author})-[:CONTAINS_FILE {path}]->
-   (:FileBlob {sha,language})-[:DEFINES]->(:Symbol {id,name,qualified_name,kind,signature,start_line,end_line,calls}).
+   (:FileBlob {sha,language})-[:DEFINES]->(:Symbol {id,name,qualified_name,kind,signature,start_line,end_line,calls,
+   loc,shape_hash})-[:EXPOSES|CONSUMES]->(:Endpoint {key,method,path}).
    Example (classes per file): MATCH (:Repository {full_name:'org/x'})-[:HAS_BRANCH]->(:Branch {is_default:true})
    -[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol {kind:'class'})
    RETURN c.path AS path, count(s) AS classes ORDER BY classes DESC LIMIT 20
@@ -165,6 +172,26 @@ class OrgCodeGraphTools:
         return to_jsonable(self.app.trace_calls(id, repo=repo, path=path, name=name, branch=branch,
                                                 direction=direction, depth=depth, max_nodes=max_nodes))
 
+    def review_changes(self, repo: str | None = None, branch: str | None = None, path: str | None = None,
+                       base: str | None = None, duplicate_min_score: float = 0.92, overlap_min_score: float = 0.92,
+                       include_tests: bool = True, max_symbols: int = 200) -> dict:
+        return to_jsonable(self.app.review_changes(repo=repo, branch=branch, path=path, base=base,
+                                                   duplicate_min_score=duplicate_min_score,
+                                                   overlap_min_score=overlap_min_score,
+                                                   include_tests=include_tests, max_symbols=max_symbols))
+
+    def find_consolidation_candidates(self, repo: str | None = None, min_score: float = 0.93, min_lines: int = 6,
+                                      kinds: list[str] | None = None, cross_repo_only: bool = False,
+                                      include_tests: bool = False, limit: int = 20) -> dict:
+        return to_jsonable(self.app.consolidation_candidates(repo=repo, min_score=min_score, min_lines=min_lines,
+                                                             kinds=kinds, cross_repo_only=cross_repo_only,
+                                                             include_tests=include_tests, limit=limit))
+
+    def trace_endpoint(self, query: str | None = None, method: str | None = None, repo: str | None = None,
+                       all_branches: bool = False, unmatched: bool = False, limit: int = 50) -> dict:
+        return to_jsonable(self.app.endpoints(query=query, method=method, repo=repo, all_branches=all_branches,
+                                              unmatched=unmatched, limit=limit))
+
     def trigger_sync(self, repo: str | None = None) -> dict:
         if self.app.engine is None:
             return {"error": "server opened the database read-only (another process holds it); sync disabled"}
@@ -278,6 +305,50 @@ def build_server(tools: OrgCodeGraphTools):
         return await _run("get_repo_structure", format, tools.get_repo_structure, repo, branch=branch,
                           path_prefix=path_prefix, detail=detail, include_tests=include_tests, max_files=max_files)
 
+    @server.tool(description="Review a change by SYMBOL instead of by line, before committing or when a diff is "
+                             "too large to read. Either `path` = a local git working tree (compares it, including "
+                             "uncommitted and untracked files, with the merge-base of `base`, default the default "
+                             "branch; `repo` optional) or `repo` + `branch` (an indexed branch, vs. its merge-base). "
+                             "Returns: added/modified/removed/moved symbols with signature changes; impact = callers "
+                             "on the default branch outside the diff (removed-but-still-called = probable break); "
+                             "duplicates = added code that already exists on a default branch (clone or similar, "
+                             "score >= duplicate_min_score); overlap = similar work on other branches; contracts = "
+                             "HTTP endpoints changed and their consumers in other repos, called endpoints nobody "
+                             "exposes. Every symbol has an id for get_symbol_source/trace_calls." + FORMAT_DOC)
+    async def review_changes(repo: str | None = None, branch: str | None = None, path: str | None = None,
+                             base: str | None = None, duplicate_min_score: float = 0.92,
+                             overlap_min_score: float = 0.92, include_tests: bool = True, max_symbols: int = 200,
+                             format: str = "text") -> str:
+        return await _run("review_changes", format, tools.review_changes, repo=repo, branch=branch, path=path,
+                          base=base, duplicate_min_score=duplicate_min_score, overlap_min_score=overlap_min_score,
+                          include_tests=include_tests, max_symbols=max_symbols)
+
+    @server.tool(description="Find duplicated code worth consolidating, across the default branches: clusters of "
+                             "exact copies, clones (same structure, renamed identifiers/literals) and semantically "
+                             "similar functions (score >= min_score, 0.93 default). Each cluster lists members with "
+                             "repo/path/lines/id and a suggestion (shared package when it spans repos, internal "
+                             "helper otherwise). `repo` keeps clusters touching that repo; `cross_repo_only`; "
+                             "`min_lines` (6) skips trivial code; `kinds` default ['function','method']." + FORMAT_DOC)
+    async def find_consolidation_candidates(repo: str | None = None, min_score: float = 0.93, min_lines: int = 6,
+                                            kinds: list[str] | None = None, cross_repo_only: bool = False,
+                                            include_tests: bool = False, limit: int = 20,
+                                            format: str = "text") -> str:
+        return await _run("find_consolidation_candidates", format, tools.find_consolidation_candidates, repo=repo,
+                          min_score=min_score, min_lines=min_lines, kinds=kinds, cross_repo_only=cross_repo_only,
+                          include_tests=include_tests, limit=limit)
+
+    @server.tool(description="HTTP contracts across repositories: which symbol exposes a route (FastAPI/Flask, "
+                             "Express/Nest, Spring, ASP.NET, gin/chi...) and which symbols call it (fetch, axios, "
+                             "generated API clients, HttpClient, requests...), e.g. the front-end hooks that call a "
+                             "backend controller. `query`: a path ('/api/courses/{id}') or fragment ('courses'); "
+                             "`method`; `repo`; `unmatched=true` lists client calls no indexed service exposes. "
+                             "Default branches only unless all_branches=true." + FORMAT_DOC)
+    async def trace_endpoint(query: str | None = None, method: str | None = None, repo: str | None = None,
+                             all_branches: bool = False, unmatched: bool = False, limit: int = 50,
+                             format: str = "text") -> str:
+        return await _run("trace_endpoint", format, tools.trace_endpoint, query=query, method=method, repo=repo,
+                          all_branches=all_branches, unmatched=unmatched, limit=limit)
+
     @server.tool(description="Run an incremental sync now (all configured repos, or one repo by name)." + FORMAT_DOC)
     async def trigger_sync(repo: str | None = None, format: str = "text") -> str:
         return await _run("trigger_sync", format, tools.trigger_sync, repo=repo)
@@ -286,8 +357,9 @@ def build_server(tools: OrgCodeGraphTools):
                              "lists across repos/branches). Labels: Organization, Repository{full_name}, "
                              "Branch{name,is_default,author,updated_at}, FileBlob{sha,language}, Symbol{id,name,"
                              "qualified_name,kind,signature,start_line,end_line,calls (callee names)}, "
-                             "ProgrammingLanguage, Topic. Rels: OWNS, HAS_BRANCH, CONTAINS_FILE{path}, DEFINES, "
-                             "CHILD_OF (method->class), USES_LANGUAGE, WRITTEN_IN, HAS_TOPIC. Return properties, "
+                             "ProgrammingLanguage, Topic, Endpoint{key,method,path}. Rels: OWNS, HAS_BRANCH, "
+                             "CONTAINS_FILE{path}, DEFINES, CHILD_OF (method->class), USES_LANGUAGE, WRITTEN_IN, "
+                             "HAS_TOPIC, EXPOSES / CONSUMES (Symbol->Endpoint). Return properties, "
                              "not whole nodes. Write clauses are rejected; max 200 rows. Text output: "
                              "tab-separated rows." + FORMAT_DOC)
     async def run_cypher(query: str, params: dict | None = None, format: str = "text") -> str:

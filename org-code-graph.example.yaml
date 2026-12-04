@@ -8,6 +8,8 @@ cache_dir: .org-code-graph          # bare mirrors live in <cache_dir>/repos
 embeddings:
   backend: fastembed           # fastembed (BAAI/bge-small-en-v1.5, 384 dims) | hash (offline demo)
   model: BAAI/bge-small-en-v1.5
+  # docstrings/comments in Spanish or other languages: choose before the first sync
+  # model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 
 sync:
   interval_minutes: 15         # used by `watch` and `serve --sync-interval`

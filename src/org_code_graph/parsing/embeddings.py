@@ -1,4 +1,10 @@
-"""Local embeddings (fastembed, BAAI/bge-small-en-v1.5, 384 dims, L2-normalized)."""
+"""Local embeddings (fastembed, default BAAI/bge-small-en-v1.5, 384 dims, L2-normalized).
+
+Any fastembed text model works (``embeddings.model``); for code documented in other languages than English use
+``sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`` (384 dims) or
+``intfloat/multilingual-e5-large`` (1024 dims). Changing the model needs a new database (the vector index has a
+fixed dimension) or at least ``sync --reindex`` when the dimension is the same.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +15,25 @@ import threading
 from typing import Iterable, Protocol, Sequence
 
 DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
+MULTILINGUAL_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 DIM = 384
+# avoids importing fastembed (slow) for the common models
+_KNOWN_DIMS = {DEFAULT_MODEL: 384, "BAAI/bge-small-en": 384, MULTILINGUAL_MODEL: 384,
+               "sentence-transformers/paraphrase-multilingual-mpnet-base-v2": 768,
+               "intfloat/multilingual-e5-large": 1024, "BAAI/bge-base-en-v1.5": 768,
+               "jinaai/jina-embeddings-v2-base-code": 768}
+
+
+def model_dim(model_name: str) -> int:
+    """Embedding dimension of a fastembed model (without loading it)."""
+    if model_name in _KNOWN_DIMS:
+        return _KNOWN_DIMS[model_name]
+    from fastembed import TextEmbedding
+
+    for m in TextEmbedding.list_supported_models():
+        if m["model"].lower() == model_name.lower():
+            return int(m["dim"])
+    raise ValueError(f"unknown fastembed model: {model_name!r} (see fastembed's TextEmbedding.list_supported_models())")
 
 
 class Embedder(Protocol):
@@ -33,7 +57,7 @@ class FastEmbedder:
         self.model_name = model_name
         self.batch_size = batch_size
         self.cache_dir = cache_dir
-        self.dim = DIM
+        self.dim = model_dim(model_name)
         self._model = None
         self._lock = threading.Lock()
 

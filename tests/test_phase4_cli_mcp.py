@@ -200,7 +200,9 @@ def test_viz_presets_and_custom_query(seeded, tmp_path):
                   "ids": [h["id"] for h in a.search("retry failed payment", top_k=2)]}
         with pytest.raises(ValueError):  # a single repo shares nothing with others
             write_view(a.db, tmp_path / "shared.html", preset="shared", params=params)
-        for name in set(PRESETS) - {"shared"}:
+        with pytest.raises(ValueError):  # no HTTP endpoints in this fixture (covered in test_review.py)
+            write_view(a.db, tmp_path / "contracts.html", preset="contracts", params=params)
+        for name in set(PRESETS) - {"shared", "contracts"}:
             path, vg = write_view(a.db, tmp_path / f"{name}.html", preset=name, params=params)
             page = path.read_text()
             assert vg.nodes and "<title>" in page

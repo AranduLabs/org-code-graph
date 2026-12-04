@@ -99,6 +99,7 @@ def prune_orphans(tx: Tx) -> dict[str, int]:
                   "DETACH DELETE s RETURN count(*) AS n")
     blobs = tx.run("MATCH (f:FileBlob) WHERE NOT EXISTS { MATCH (:Branch)-[:CONTAINS_FILE]->(f) } "
                    "DETACH DELETE f RETURN count(*) AS n")
+    tx.run("MATCH (e:Endpoint) WHERE NOT EXISTS { MATCH (e)<-[:EXPOSES|CONSUMES]-(:Symbol) } DELETE e")
     return {"symbols": syms[0]["n"] if syms else 0, "blobs": blobs[0]["n"] if blobs else 0}
 
 
@@ -128,19 +129,29 @@ def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]], replace: bool = False) -> 
     for chunk in _chunks(langs):
         tx.run("UNWIND $rows AS r MATCH (f:FileBlob {sha:r.sha}) "
                "MERGE (l:ProgrammingLanguage {name:r.language}) MERGE (f)-[:WRITTEN_IN]->(l)", {"rows": chunk})
-    syms, children = [], []
+    syms, children, links = [], [], []
     for b in blobs:
         for s in b.get("symbols", []):
             props = clean_props({k: v for k, v in s.items() if k not in {"id", "parent_id"}})
             syms.append({"id": s["id"], "blob": b["sha"], "props": props})
             if s.get("parent_id"):
                 children.append({"child": s["id"], "parent": s["parent_id"]})
+            for rel in ("exposes", "consumes"):
+                for key in s.get(rel) or []:
+                    method, _, path = key.partition(" ")
+                    links.append({"id": s["id"], "key": key, "method": method, "path": path, "rel": rel})
     for chunk in _chunks(syms, 200):
         tx.run("UNWIND $rows AS r MATCH (f:FileBlob {sha:r.blob}) MERGE (s:Symbol {id:r.id}) "
                "SET s += r.props MERGE (f)-[:DEFINES]->(s)", {"rows": chunk})
     for chunk in _chunks(children):
         tx.run("UNWIND $rows AS r MATCH (c:Symbol {id:r.child}), (p:Symbol {id:r.parent}) "
                "MERGE (c)-[:CHILD_OF]->(p)", {"rows": chunk})
+    for rel, label in (("exposes", "EXPOSES"), ("consumes", "CONSUMES")):
+        rows = [l for l in links if l["rel"] == rel]
+        for chunk in _chunks(rows):
+            tx.run("UNWIND $rows AS r MATCH (s:Symbol {id:r.id}) "
+                   "MERGE (e:Endpoint {key:r.key}) SET e.method = r.method, e.path = r.path "
+                   f"MERGE (s)-[:{label}]->(e)", {"rows": chunk})
     return len(syms)
 
 
@@ -589,3 +600,93 @@ def stats(db: GraphDB) -> dict[str, Any]:
     rows = db.query("MATCH (r:Repository) RETURN max(r.last_synced_at) AS t")
     out["last_synced_at"] = rows[0]["t"] if rows else None
     return out
+
+
+# -- review / consolidation / contracts helpers ----------------------------------------------
+_SYMBOL_FIELDS = ("s.id AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
+                  "s.signature AS signature, s.start_line AS start_line, s.end_line AS end_line, "
+                  "s.body_hash AS body_hash, s.shape_hash AS shape_hash, s.loc AS loc, s.calls AS calls, "
+                  "s.exposes AS exposes, s.consumes AS consumes, s.scope AS scope, s.description AS description")
+
+
+def blob_symbols(db: GraphDB, shas: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+    """Symbols of indexed blobs, by blob sha (blobs that are not indexed are absent)."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    shas = sorted(set(shas))
+    for chunk in _chunks(shas, 1000):
+        for sha in [r["sha"] for r in db.query("UNWIND $shas AS sha MATCH (f:FileBlob {sha:sha}) "
+                                                "WHERE f.binary IS NULL RETURN f.sha AS sha", {"shas": chunk})]:
+            out[sha] = []
+        for r in db.query("UNWIND $shas AS sha MATCH (:FileBlob {sha:sha})-[:DEFINES]->(s:Symbol) "
+                          f"RETURN sha, {_SYMBOL_FIELDS} ORDER BY s.start_line", {"shas": chunk}):
+            out.setdefault(r.pop("sha"), []).append(r)
+    return out
+
+
+def symbol_embeddings(db: GraphDB, ids: Iterable[str]) -> dict[str, list[float]]:
+    out: dict[str, list[float]] = {}
+    for chunk in _chunks(sorted(set(ids)), 500):
+        for r in db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) RETURN s.id AS id, s.embedding AS v",
+                          {"ids": chunk}):
+            if r["v"] is not None:
+                out[r["id"]] = list(r["v"])
+    return out
+
+
+def shape_matches(db: GraphDB, hashes: Iterable[str], default_only: bool = True) -> dict[str, list[dict[str, Any]]]:
+    """Symbols (with their repo/branch/path) whose ``shape_hash`` is in ``hashes``: structural clones."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    hashes = sorted({h for h in hashes if h})
+    for chunk in _chunks(hashes, 500):
+        rows = db.query("UNWIND $h AS h MATCH (s:Symbol {shape_hash:h}) "
+                        "MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
+                        "WHERE NOT $default_only OR b.is_default "
+                        "RETURN h, s.id AS id, s.qualified_name AS qualified_name, s.kind AS kind, "
+                        "s.signature AS signature, s.start_line AS start_line, s.end_line AS end_line, "
+                        "s.body_hash AS body_hash, r.full_name AS repo, b.name AS branch, c.path AS path",
+                        {"h": chunk, "default_only": default_only})
+        for r in rows:
+            out.setdefault(r.pop("h"), []).append(r)
+    return out
+
+
+def default_branch_symbols(db: GraphDB, repo: str | None = None, kinds: Iterable[str] = (), min_loc: int = 1,
+                           with_embedding: bool = True) -> list[dict[str, Any]]:
+    """Every symbol of the default branches (one row per repo/path), optionally scoped to one repository."""
+    emb = ", s.embedding AS embedding" if with_embedding else ""
+    return db.query(
+        "MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch {is_default:true})-[c:CONTAINS_FILE]->(f:FileBlob)"
+        "-[:DEFINES]->(s:Symbol) "
+        "WHERE ($repo IS NULL OR r.id = $repo OR r.full_name = $repo OR r.name = $repo) "
+        "  AND (size($kinds) = 0 OR s.kind IN $kinds) AND coalesce(s.loc, s.end_line - s.start_line + 1) >= $min_loc "
+        "RETURN s.id AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
+        "s.signature AS signature, s.start_line AS start_line, s.end_line AS end_line, "
+        "coalesce(s.loc, s.end_line - s.start_line + 1) AS loc, s.body_hash AS body_hash, "
+        f"s.shape_hash AS shape_hash, coalesce(s.language, f.language) AS language, r.full_name AS repo, "
+        f"b.name AS branch, c.path AS path{emb}",
+        {"repo": repo, "kinds": list(kinds), "min_loc": min_loc})
+
+
+def endpoint_links(db: GraphDB, rel: str = "EXPOSES", default_only: bool = True) -> list[dict[str, Any]]:
+    """(endpoint, symbol, repo, branch, path) rows for ``EXPOSES`` or ``CONSUMES``."""
+    if rel not in ("EXPOSES", "CONSUMES"):
+        raise ValueError("rel must be EXPOSES or CONSUMES")
+    rows = db.query(
+        f"MATCH (e:Endpoint)<-[:{rel}]-(s:Symbol)<-[:DEFINES]-(:FileBlob)<-[c:CONTAINS_FILE]-(b:Branch)"
+        "<-[:HAS_BRANCH]-(r:Repository) WHERE NOT $default_only OR b.is_default "
+        "RETURN e.key AS key, e.method AS method, e.path AS endpoint_path, s.id AS id, "
+        "s.qualified_name AS qualified_name, s.kind AS kind, s.start_line AS start_line, s.end_line AS end_line, "
+        "r.full_name AS repo, b.name AS branch, b.is_default AS is_default, c.path AS path "
+        "ORDER BY key, repo, path", {"default_only": default_only})
+    seen, out = set(), []
+    for r in rows:
+        k = (r["key"], r["id"], r["repo"], r["branch"])
+        if k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def repositories(db: GraphDB) -> list[dict[str, Any]]:
+    return db.query("MATCH (r:Repository) RETURN r.id AS id, r.full_name AS full_name, r.name AS name, "
+                    "r.url AS url, r.provider AS provider, r.default_branch AS default_branch ORDER BY full_name")

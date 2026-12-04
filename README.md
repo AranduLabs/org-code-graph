@@ -7,13 +7,21 @@ extracts functions, classes and methods with signatures and docstrings (Universa
 (tree-sitter), embeds them locally
 (fastembed, `BAAI/bge-small-en-v1.5`) and stores graph + vector + full-text indexes in a local Relate store.
 
-It answers two questions before anyone writes new code:
+A map and a compass for an ocean of code, for the developer and for the coding agent:
 
 1. **"Does this already exist somewhere?"** → `find_similar_implementations` / `org-code-graph search`
 2. **"Is a colleague already building this on another branch?"** → `check_branch_overlap` / `org-code-graph overlap`
+3. **"What does this 3,000-line diff really change, and what does it break?"** → `review_changes` /
+   `org-code-graph review`: symbols instead of lines, callers outside the diff, code it duplicates, overlapping
+   branches, HTTP consumers in other repos. Works on an indexed branch or on your working tree before you commit.
+4. **"What could we consolidate?"** → `find_consolidation_candidates` / `org-code-graph duplicates`: copies, renamed
+   clones and look-alike functions across repositories, with a suggestion (shared package or internal helper).
+5. **"Who calls this endpoint from the other repos?"** → `trace_endpoint` / `org-code-graph endpoints`: the
+   front-end hooks behind a backend route, and client calls nobody serves.
 
 and helps agents understand code without reading whole files: one symbol's source (`get_symbol_source`) and its call
-tree, what it uses and who uses it (`trace_calls`).
+tree, what it uses and who uses it (`trace_calls`). Measure the savings on your own org with
+[`scripts/benchmark_tokens.py`](#measuring-the-savings).
 
 ## How it works
 
@@ -33,6 +41,17 @@ only NEW blob SHAs ──► ctags (batched) + tree-sitter calls ──► docst
   Long-lived branches that are not work in progress (`stable`, `*-maintenance`, `release/*`, `gh-pages`,
   `dependabot/*`, …) are skipped; tune the list with `overlap.ignore_branches` in `org-code-graph.yaml`
   (`[]` = consider every branch), or per call with `overlap --ignore-branch 'legacy/*'` / `--all-branches`.
+* **Body-aware embeddings:** each symbol is embedded from its name, signature, docstring, the names it calls and an
+  excerpt of its body, so undocumented or badly named code is still found by what it does.
+* **Clone fingerprints:** `body_hash` (whitespace-insensitive body) finds exact copies; `shape_hash` (token
+  structure with identifiers, strings and numbers abstracted) finds copy-paste-rename clones.
+* **HTTP contracts:** routes exposed by FastAPI/Flask, Express/Koa/Fastify/Nest, Spring, ASP.NET (attributes and
+  minimal APIs), gin/echo/chi/net/http, and client calls (`fetch`, axios, `@hey-api/openapi-ts` / openapi-fetch
+  generated clients, `HttpClient`, `requests`/`httpx`, Angular `this.http`) become
+  `(:Symbol)-[:EXPOSES|CONSUMES]->(:Endpoint {key: "GET /api/courses/{}"})`. Paths are normalized (host, query string
+  and base-URL placeholder dropped, parameters → `{}`) and matched at query time, also by segment suffix, so
+  `` fetch(`${API}/courses/${id}`) `` reaches `[Route("api/[controller]")] … [HttpGet("{id}")]`. Regex heuristics:
+  dynamically built URLs are missed.
 * **Calls resolved at query time:** each `Symbol` stores the plain names it calls (`calls`, from tree-sitter: `f()`,
   `obj.m()` → `m`, `pkg.Func()` → `Func`, `new Foo()` → `Foo`; attributed to the innermost enclosing symbol).
   Symbols are shared by blob across branches and repos, so there are no stored CALLS edges: `trace_calls` resolves
@@ -48,12 +67,13 @@ only NEW blob SHAs ──► ctags (batched) + tree-sitter calls ──► docst
 (:Organization)-[:OWNS]->(:Repository)-[:HAS_BRANCH]->(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob)-[:DEFINES]->(:Symbol)
 (:Symbol)-[:CHILD_OF]->(:Symbol)                       (method -> class)
 (:Symbol {calls: [names]})                             (resolved to definitions by trace_calls)
+(:Symbol)-[:EXPOSES|CONSUMES]->(:Endpoint {key, method, path})   (HTTP contracts, matched across repos)
 (:Repository)-[:USES_LANGUAGE {percentage, bytes}]->(:ProgrammingLanguage)<-[:WRITTEN_IN]-(:FileBlob)
 (:Repository)-[:HAS_TOPIC {source: provider|inferred}]->(:Topic)
 ```
 
 Unique constraints on every node id. Vector index `symbol_embedding` (384 dims, cosine), full-text index
-`symbol_text` (name, description) and range index `symbol_name`. Queries use Relate's `SEARCH … IN (VECTOR INDEX … FOR $v LIMIT $k) SCORE AS score`.
+`symbol_text` (name, description) and range indexes `symbol_name`, `symbol_shape`, `symbol_body`. Queries use Relate's `SEARCH … IN (VECTOR INDEX … FOR $v LIMIT $k) SCORE AS score`.
 
 ## Install (macOS / Linux)
 
@@ -127,6 +147,10 @@ Environment overrides:
 | `org-code-graph show <symbol-id> [-C 3] [--max-lines 200]` | print one symbol's source from the local mirror (ids come from `search --json`) |
 | `org-code-graph show --repo pallets/flask --path src/flask/app.py --name Flask.route [--branch B]` | same, by repo + path + qualified name |
 | `org-code-graph calls <symbol-id> [--callers] [--callees] [--depth 1-3] [--branch B]` | call tree: what it calls (default) and/or who calls it; also `--repo --path --name` |
+| `org-code-graph review --path . [--base main] [--fail-on removed-called]` | review your working tree (uncommitted + untracked files) vs. its merge-base |
+| `org-code-graph review --repo acme/api --branch feat/x` | review an indexed branch vs. its merge-base (from the mirror, no checkout) |
+| `org-code-graph duplicates [--repo] [--cross-repo] [--min-score 0.93] [--min-lines 6]` | consolidation candidates: copies, clones, look-alikes |
+| `org-code-graph endpoints [PATH] [--method] [--repo] [--unmatched]` | who exposes an HTTP route and who calls it |
 | `org-code-graph repos [--language] [--topic]` | discover repositories |
 | `org-code-graph status` | counts + last sync |
 | `org-code-graph viz [VIEW] [--repo] [--text] [-q CYPHER]` | interactive graph view in the browser (see below) |
@@ -142,6 +166,13 @@ the file, is grouped into a single hit with a list of locations.
 **Upgrading.** Files are content-addressed, so a normal `sync` never re-parses a file it has already indexed. When
 an upgrade changes what the parser extracts (the database records an *index version*), `status`, `doctor` and every
 command warn: run `org-code-graph sync --reindex` once (about as long as the first sync) to rebuild all symbols.
+Index version 4 added body-aware embeddings, clone fingerprints and HTTP endpoints; version 5 recovers, with
+tree-sitter, the C# methods Universal Ctags skips (actions whose parameters span lines with attributes and nullable
+defaults: 15% of the methods of a real ASP.NET API).
+
+**Code documented in Spanish (or any non-English language)?** Set a multilingual model before the first sync:
+`embeddings: {model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}` (384 dims; any fastembed model
+works). Changing the model later needs a new database, or `sync --reindex` when the dimension is unchanged.
 
 ## Sharing a database with a teammate
 
@@ -177,6 +208,7 @@ Repository, Branch, file, Symbol, Language and Topic.
 | `wip` | work in progress: symbols that are new or modified on feature branches, with their branch, file and repo |
 | `repo --repo X [--branch B]` | files, classes and methods of one branch of a repository |
 | `search --text "…"` | where semantic search hits live: symbol → file → branch → repo → organization |
+| `contracts [--repo X]` | HTTP endpoints with the symbols that expose and call them: the cross-repo dependencies |
 
 ```bash
 org-code-graph viz wip
@@ -197,6 +229,9 @@ generate a page without opening it.
 | `get_symbol_source(id \| repo+path+name, branch, context, max_lines=200)` | the source of one symbol, read from the local bare mirror (`git cat-file`, no checkout) |
 | `trace_calls(id \| repo+path+name, branch, direction=callees\|callers\|both, depth=1..3, max_nodes=60)` | call tree of one symbol on one branch, every node with its `id`; `ambiguous` / `external` names flagged |
 | `get_repo_structure(repo, branch, path_prefix, detail, include_tests, max_files)` | files + symbols of a branch; `detail` = `files` \| `outline` (default, top-level only) \| `full` (methods nested) |
+| `review_changes(path \| repo+branch, base, duplicate_min_score=0.92, overlap_min_score=0.92)` | symbol-level review of a working tree (uncommitted work included) or an indexed branch: changes, impact on callers outside the diff, duplicates, overlap, endpoint consumers |
+| `find_consolidation_candidates(repo, min_score=0.93, min_lines=6, kinds, cross_repo_only)` | clusters of exact copies, clones and similar functions on the default branches, with a consolidation suggestion |
+| `trace_endpoint(query, method, repo, all_branches, unmatched)` | HTTP routes: exposing symbol and consumers across repositories; `unmatched` = calls nobody serves |
 | `discover_repos(language, topic)` | indexed repositories |
 | `run_cypher(query, params)` | read-only Cypher: write clauses are rejected and the query runs in a transaction that is always rolled back |
 | `trigger_sync(repo)`, `status()` | sync now; counts, last sync, index version and warnings |
@@ -237,7 +272,11 @@ The server's instructions teach this workflow; it is also a good rule for CLAUDE
 2. **To understand code**: `get_symbol_source` on the result `id`s, then `trace_calls` on the same `id` to see what
    it uses (`callees`) and who uses it (`callers`, `depth` up to 3). Read more source only for the nodes that
    matter: every node carries its `id`. A method is a few hundred tokens; its file can be tens of thousands.
-3. **To orient**: `discover_repos` → `get_repo_structure` with `path_prefix` (e.g. `src/flask/`) and
+3. **Before committing, or to review a large diff**: `review_changes(path=".")` (or `repo` + `branch`). Read only
+   the symbols it flags: a removed function still called elsewhere, a signature change with callers outside the
+   diff, added code that duplicates an existing helper, an endpoint whose consumers live in another repo.
+   To pay down existing duplication: `find_consolidation_candidates`. Across services: `trace_endpoint`.
+4. **To orient**: `discover_repos` → `get_repo_structure` with `path_prefix` (e.g. `src/flask/`) and
    `detail="outline"` (`files` is cheapest) → `run_cypher` for aggregates, e.g.
    `MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch) WHERE NOT b.is_default RETURN b.author AS author, collect(r.full_name + ':' + b.name) AS branches`.
 
@@ -245,6 +284,55 @@ On the pallets org (11 repos, ≈4 chars/token), `format="text"` vs `json`: top-
 overlap check ≈67 vs 142, the outline of `pallets/flask` ≈3,800 vs 6,100, `discover_repos` ≈480 vs 1,360, callees of
 `TimestampSigner.unsign` ≈450 vs 700 and the 12 callers of werkzeug's `parse_cookie` ≈630 vs 870. `trace_calls`
 answers in ≈10–20 ms (callers of `url_for` on flask `main`, depth 3).
+
+### Review before you commit
+
+`review` reads your working tree (staged, unstaged and untracked files) and compares it with the merge-base of the
+default branch, so it works for code the agent has not pushed yet:
+
+```text
+$ org-code-graph review --path .
+review acme/api  feat/drafts vs main (merge-base d9bfd9c88128)
+2 files (+16 -6 lines, diff ≈267 tokens) -> 4 symbols: 1 added, 2 modified, 1 removed (1 signature)
+impact (callers on the default branch):
+  ! helper_format [removed] removed but still called: 1 outside diff
+      <- build_report  src/api/report.py:4  id=…
+  ! load_course [modified] signature changed: check call sites: 1 outside diff, 1 updated in diff
+      <- build_report  src/api/report.py:4  id=…
+duplicates (added code that already exists on a default branch):
+  + retry_with_backoff  src/api/store.py:11
+      = clone: acme/worker retry_call(fn, attempts, delay)  src/worker/retry.py:4  id=…
+contracts:
+  exposes GET /api/courses/{} [handler modified] get_course src/api/courses.py  ! consumers may be affected
+      <- acme/web useCourse  src/hooks/useCourse.ts:1  id=…
+symbols:
+  src/api/store.py
+    - function helper_format(x)  :8-10
+    ~ function load_course(cid, drafts=False)  :1-5  was (cid)
+    + function retry_with_backoff(operation, max_tries, wait_s)  :11-20
+```
+
+As a git hook (`.git/hooks/pre-commit`) or CI step, `--fail-on` turns findings into a non-zero exit:
+`removed-called`, `signature-called`, `duplicate`, `overlap`, `endpoint-consumed`, `unmatched-call`.
+
+```bash
+#!/bin/sh
+exec org-code-graph review -c ~/org-code-graph/org-code-graph.yaml --path . --fail-on removed-called --fail-on endpoint-consumed
+```
+
+Impact is computed against the indexed default branch (callers resolved by name, like `trace_calls`); duplicates
+and overlap compare the added symbols with every repository of the index.
+
+## Measuring the savings
+
+```bash
+python scripts/benchmark_tokens.py -c org-code-graph.yaml --auto 50 --reviews 10 --out bench.md
+```
+
+Samples documented functions as "find X, read it, see who uses it" tasks (the docstring's first sentence is the
+query, the function the expected answer) and reports recall@1/@5, MRR and the tokens spent through the tools vs.
+reading the whole files involved; then reviews the most recent feature branches and compares `review_changes` with
+`git diff`. `--tasks tasks.yaml` adds your own queries (`- {query: "retry a failed charge", expect: retry_failed_charge}`).
 
 ## 2-minute demo
 
@@ -274,8 +362,11 @@ src/org_code_graph/
 ├── config.py              # YAML + env config
 ├── app.py                 # wiring shared by CLI and MCP, read-only Cypher guard
 ├── viz.py                 # preset graph views (neo4j-viz)
+├── review.py              # review_changes: symbol-level diff, impact, duplicates, overlap, contracts
+├── consolidate.py         # consolidation candidates (copies, clones, similar functions)
+├── endpoints.py           # HTTP endpoint map across repositories
 ├── db/                    # Relate worker-thread client, schema, Cypher queries
-├── parsing/               # Universal Ctags + docstrings, tree-sitter calls, fastembed embeddings
+├── parsing/               # Universal Ctags + docstrings, tree-sitter calls, HTTP contracts, fastembed embeddings
 ├── git/                   # bare mirrors + GitHub/GitLab providers
 ├── sync/                  # incremental engine, blob indexer, sources, scheduler
 ├── cli/main.py            # Typer CLI (`org-code-graph`)
@@ -283,6 +374,7 @@ src/org_code_graph/
 └── mcp/render.py          # terse text rendering of tool results
 tests/                     # one suite per phase + temp multi-branch git repo fixture
 scripts/make_demo.py       # demo organization generator
+scripts/benchmark_tokens.py  # tokens + retrieval quality on your indexed org
 install.sh                 # macOS/Linux installer
 ```
 

@@ -59,9 +59,17 @@ class ParsedSymbol:
     def qualified_name(self) -> str:
         return f"{self.scope}.{self.name}" if self.scope else self.name
 
-    def embedding_text(self) -> str:
-        head = f"{self.kind} {self.qualified_name}{self.signature}"
-        return f"{head}\n{self.description}".strip() if self.description else head
+    def embedding_text(self, body: str = "", calls: list[str] | None = None) -> str:
+        """Name + signature + docstring, then what the code does: the names it calls and a whitespace-collapsed
+        excerpt of its body (so undocumented or badly named code is still found by what it does)."""
+        parts = [f"{self.kind} {self.qualified_name}{self.signature}"]
+        if self.description:
+            parts.append(self.description)
+        if calls:
+            parts.append("calls: " + " ".join(calls[:40]))
+        if body:
+            parts.append(body)
+        return "\n".join(parts).strip()
 
 
 @dataclass
@@ -129,7 +137,12 @@ def parse_files(files: list[tuple[str, bytes]], ctags: str | None = None) -> lis
         tags = tags_by_path.get(rel, [])
         language = langs.get(rel) or (tags[0].get("language") if tags else None)
         lines = content.decode("utf-8", "replace").splitlines()
-        results.append(ParsedFile(language=language, symbols=_build_symbols(tags, lines)))
+        symbols = _build_symbols(tags, lines)
+        if language == "C#":
+            from org_code_graph.parsing.supplement import supplement_csharp
+
+            symbols = supplement_csharp(content, symbols, lines)
+        results.append(ParsedFile(language=language, symbols=symbols))
     return results
 
 

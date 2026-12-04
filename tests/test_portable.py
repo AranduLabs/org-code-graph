@@ -17,7 +17,7 @@ runner = CliRunner()
 def test_export_import_roundtrip_skips_reindexing(seeded, tmp_path, monkeypatch):
     archive = tmp_path / "share" / "graph.tgz"
     out = invoke("export", archive, "-c", seeded)
-    assert archive.exists() and "3 symbols" in out
+    assert archive.exists() and "3 symbols" in " ".join(out.split())  # rich wraps long tmp paths
     manifest = read_manifest(archive)
     assert manifest["stats"]["Repository"] == 1 and manifest["embedding"]["backend"] == "hash"
     assert manifest["sources"][0]["provider"] == "local"
