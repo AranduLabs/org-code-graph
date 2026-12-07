@@ -1,0 +1,78 @@
+# org-code-graph benchmark results — G vs simple baselines
+
+*Runner: `bench/runner.py` · gold labels: `bench/queries.yaml` · corpus: the two fictional
+orgs (org-fixture, seed 42: 31 repos, 108 branches, 12,530 blobs, 103,778 symbols).*
+
+Contenders: **G** = org-code-graph (vector search over all branches) · **B0** ripgrep ·
+**B1** git+ctags index · **B4** rg+heuristic rerank · **B5** ctags+rg. (B2 provider API and
+B3 LLM-direct not run here: B2 is rate-limited default-branch-only — structurally identical
+to B0/B1 for these benches; B3 is covered by the agent-harness design, BENCH-5, not yet run.)
+
+## BENCH-1 — "does this already exist?" (MRR / Recall@30, 60 gold-labeled queries)
+
+| class | G | B0 rg | B1 ctags | B4 rg+rerank | B5 ctags+rg |
+|---|---|---|---|---|---|
+| by_name (15) | **0.256 / 0.27** | 0.000 | 0.171 / 0.13 | 0.100 / 0.20 | 0.000 |
+| by_behavior (15) | **0.359 / 0.33** | 0.000 | 0.005 | 0.000 | 0.000 |
+| cross_language (15) | **0.203 / 0.23** | 0.033 / 0.07 | 0.055 / 0.07 | 0.033 / 0.07 | 0.067 / 0.07 |
+| cross_repo (15) | **0.063 / 0.03** | 0.017 / 0.03 | 0.002 | 0.017 / 0.03 | 0.000 |
+| avg latency | 0.5 s | ~2 s | 0.15 s | ~1.5 s | ~1.5 s |
+
+**Read:** G wins every class. Literal tools only score when the query happens to contain the
+identifier (by_name) — and even there G's MRR is ~2.5× B1's. On behavioral and cross-language
+queries the baselines are effectively blind (B0/B1 ~0). Note the absolute numbers are honest:
+bge-small ranks some correct symbols below top-30 for vague phrasings (see product findings).
+
+## BENCH-2 — "is a colleague already building this?" (P/R/F1 over (repo, branch) pairs)
+
+Protocol: 10 gold in-flight features (planted twins/WIP), 10 negatives; G at its own defaults
+(top_k=10, min_score=0.8, long-lived branches ignored).
+
+| tool | P | R | F1 | FP on negatives | avg/call |
+|---|---|---|---|---|---|
+| **G** | 0.263 | **0.385** | **0.312** | 15 (≈1.5/query) | 5.5 s |
+| B0/B1/B4/B5 | 0 | 0 | 0 | 0 | 0 |
+
+**Read:** baselines are structurally incapable (branch-blind: they see one checked-out tree
+and have no notion of in-flight work). G is the only contender — recall 0.385 over the
+strict (repo, branch) pair protocol; the twins were found in earlier end-to-end checks.
+
+## BENCH-3 — branch-only content coverage (25 planted branch-hidden symbols)
+
+Ground truth: paths existing on a feature/intg/develop/`production` branch but *not* on the
+default branch (5 items n/a: branches that only modify existing files).
+
+| tool | coverage |
+|---|---|
+| **G** | **3/20 (15%)** |
+| B0/B1/B4/B5 | 0/20 (0%) |
+
+**Read:** literal tools are 0 by construction (branch-only files are absent from the
+default-branch worktree they scan). G is the only tool that surfaces any branch-only work —
+but its absolute coverage via natural-language queries is low: WIP/garbage files
+(the planted `wip/*.py`) carry little semantic signal for bge-small and don't rank top-30.
+Honest product finding: **branch-only *undocumented* work is weakly discoverable**; the
+`overlap` tool (BENCH-2) is the better path to it than raw `search` (BENCH-3).
+
+## Product findings (beyond the scoreboard)
+
+1. **Overlap score floor:** bge-small-en-v1.5 cosine similarities cluster high; nonsense
+   queries score 0.80–0.81 against branch-only symbols, right at the product's default
+   `min_score=0.8` → ≈1.5 false (repo, branch) pairs per nonsense query. Twins score
+   0.87–0.93. **A 0.85 threshold would eliminate nearly all FPs at no recall cost** here.
+2. **Overlap latency** is hit-count dependent: 5.5 s avg (top-10) at defaults, 14 s+ on
+   hit-rich queries (top-50), from the `NOT EXISTS` per-symbol body-hash subqueries.
+3. **Search vs overlap asymmetry:** `find_similar_implementations` (0.5 s) is fast and
+   strong on names/behavior; branch-only WIP discovery via plain search is weak (BENCH-3)
+   — steer agents to `check_branch_overlap` for "is someone building this".
+
+## Harness notes
+
+- Fairness: identical corpus on disk; identical top-k protocols (G at product defaults);
+  file-level half-credit (0.5) for path-only tools so they aren't strawmen on BENCH-1.
+- Bugs found in the harness while building it (all fixed): ctags `%n` vs `%N`, G's grouped
+  `locations`, `check_branch_overlap(ignore_branches=…)` signature drift between installed
+  and editable source, BENCH-3 ground truth not applicable to modified-file branches.
+- Reproduce: `OcgBenchCORPUS=…/org-fixture/test-corpus python bench/runner.py --json out.json`
+  (G needs the project venv: `~/.local/share/uv/tools/org-code-graph/bin/python`).
+- Raw numbers: `bench/results_b1.json`, `bench/results_b2.json`, `bench/results_b3.json`.

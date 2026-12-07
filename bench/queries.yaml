@@ -1,0 +1,427 @@
+version: 1
+corpus:
+  heliora: ../org-fixture/test-corpus/heliora
+  vireo: ../org-fixture/test-corpus/vireo
+bench1:
+  by_name:
+  - query: where is the KafkaPublisher class defined
+    gold:
+    - repo: heliora/device-simulator
+      symbol: KafkaPublisher
+  - query: TelemetryFrame protobuf message
+    gold:
+    - repo: heliora/sensor-schemas
+      symbol: TelemetryFrame
+  - query: PatientCard component
+    gold:
+    - repo: vireo/vireo-ui
+      symbol: PatientCard
+  - query: VireoClient python class
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient
+  - query: StatusBadge export
+    gold:
+    - repo: vireo/vireo-ui
+      symbol: StatusBadge
+  - query: Metric value object class
+    gold:
+    - repo: heliora/device-simulator
+      symbol: Metric
+  - query: Consent message proto
+    gold:
+    - repo: vireo/proto-contracts
+      symbol: Consent
+  - query: Policy struct in common-go
+    gold:
+    - repo: heliora/common-go
+      symbol: Client
+  - query: DeviceCommand proto message
+    gold:
+    - repo: heliora/sensor-schemas
+      symbol: DeviceCommand
+  - query: Invoice proto message
+    gold:
+    - repo: vireo/proto-contracts
+      symbol: Invoice
+  - query: FleetRuntime loop runner
+    gold:
+    - repo: heliora/device-simulator
+      symbol: FleetRuntime
+  - query: ConfigClient wrapper
+    gold:
+    - repo: heliora/device-simulator
+      symbol: ConfigClient
+  - query: etl_diagnostic tool entrypoint
+    gold:
+    - repo: vireo/internal-tools
+      symbol: stuck_batches
+  - query: slow_query_lint entrypoint
+    gold:
+    - repo: vireo/internal-tools
+      symbol: lint
+  - query: hlx boottool main
+    gold:
+    - repo: heliora/legacy-firmware-tools
+      symbol: main
+  by_behavior:
+  - query: publish telemetry frames to kafka with batching
+    gold:
+    - repo: heliora/device-simulator
+      symbol: KafkaPublisher.send
+    - repo: heliora/device-simulator
+      symbol: KafkaPublisher
+  - query: run every health check and return service:ok map
+    gold:
+    - repo: heliora/status-page
+      symbol: check_all
+  - query: exchange client credentials for an access token
+    gold:
+    - repo: heliora/common-go
+      symbol: Client.Token
+  - query: list devices from the control api with a bearer token
+    gold:
+    - repo: heliora/common-ts
+      symbol: listDevices
+  - query: compute engagement fact logins per patient last 30 days
+    gold:
+    - repo: vireo/warehouse-migrations
+      symbol: engagement
+  - query: fetch a single patient by id via the api
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient.get_patient
+    - repo: vireo/sdk-js
+      symbol: VireoClient.getPatient
+  - query: create an invoice with line items
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient.create_invoice
+    - repo: vireo/sdk-js
+      symbol: VireoClient.createInvoice
+  - query: validate the bootloader image header magic
+    gold:
+    - repo: heliora/legacy-firmware-tools
+      symbol: hlx_validate_header
+  - query: drain the battery during a fleet scenario
+    gold:
+    - repo: heliora/device-simulator
+      symbol: drain_battery
+  - query: validate a token then list consents
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient.list_consents
+    - repo: vireo/sdk-js
+      symbol: VireoClient.listConsents
+  - query: check if a policy applies to a record score threshold
+    gold:
+    - repo: vireo/sdk-js
+      symbol: Policy.applies
+  - query: load settings from environment with db host default
+    gold:
+    - repo: heliora/status-page
+      symbol: load_settings
+  - query: render the status page html table rows
+    gold:
+    - repo: heliora/status-page
+      symbol: render_status
+  - query: find stuck etl batches older than 30 minutes
+    gold:
+    - repo: vireo/internal-tools
+      symbol: stuck_batches
+  - query: postgres connection to vireo core database
+    gold:
+    - repo: vireo/common-py
+      symbol: core_conn
+  cross_language:
+  - query: typed patient consents client sdk
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient.list_consents
+    - repo: vireo/sdk-js
+      symbol: VireoClient.listConsents
+  - query: parallel sdk implementations of the api client
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient
+    - repo: vireo/sdk-js
+      symbol: VireoClient
+  - query: get invoice by id from the api
+    gold:
+    - repo: vireo/sdk-python
+      symbol: VireoClient.get_invoice
+    - repo: vireo/sdk-js
+      symbol: VireoClient.getInvoice
+  - query: config loading from env in go and typescript
+    gold:
+    - repo: heliora/common-go
+      symbol: Token
+    - repo: heliora/common-ts
+      symbol: fetchToken
+  - query: rate limit policy applies threshold
+    gold:
+    - repo: heliora/edge-gateway
+      symbol: Policy.Applies
+    - repo: vireo/sdk-js
+      symbol: Policy.applies
+  - query: publish a notification message to sns
+    gold:
+    - repo: vireo/common-py
+      symbol: publish_notification
+  - query: metrics unit enum celsius hertz kilopascal
+    gold:
+    - repo: heliora/sensor-schemas
+      symbol: Unit
+  - query: replay telemetry frames from the archive bucket
+    gold:
+    - repo: heliora/experiments-sandbox
+      symbol: replay
+  - query: device sampling loop with sequence numbers
+    gold:
+    - repo: heliora/device-simulator
+      symbol: sample
+  - query: stub initialize raise not implemented placeholders
+    gold:
+    - repo: heliora/status-page
+      symbol: initialize
+    - repo: vireo/terraform-infra
+      symbol: initialize
+  - query: simulators for each device model thermo pressure vibration
+    gold:
+    - repo: heliora/device-simulator
+      symbol: Hlxthermo200Device
+    - repo: heliora/device-simulator
+      symbol: Hlxpressure440Device
+  - query: retry helper that swallows exceptions three times
+    gold:
+    - repo: heliora/edge-gateway
+      symbol: retry
+  - query: postgres dsn builder from env host
+    gold:
+    - repo: vireo/common-py
+      symbol: core_conn
+    - repo: vireo/common-py
+      symbol: billing_conn
+  - query: terraform module postgres instance class
+    gold:
+    - repo: vireo/terraform-infra
+      symbol: postgres
+  - query: canary ping returns pong
+    gold: []
+  cross_repo:
+  - query: per fleet rate limiting for device commands
+    gold:
+    - repo: heliora/control-api
+      symbol: apply_per_fleet_rate_limit
+    - repo: heliora/edge-gateway
+      symbol: Apply
+  - query: independent rate limit implementations across services
+    gold:
+    - repo: heliora/control-api
+      symbol: PerFleetRateLimitPolicy
+    - repo: heliora/edge-gateway
+      symbol: Policy
+  - query: notification dead letter queue handling
+    gold:
+    - repo: vireo/billing-service
+      symbol: Apply
+    - repo: vireo/notifications-service
+      symbol: apply_notification_dlq
+  - query: parallel work on the same feature in two repos
+    gold:
+    - repo: vireo/billing-service
+      symbol: Policy
+    - repo: vireo/notifications-service
+      symbol: NotificationDlqPolicy
+  - query: health check aggregators across the stack
+    gold:
+    - repo: heliora/status-page
+      symbol: check_all
+    - repo: heliora/status-page
+      symbol: check_one
+  - query: keycloak realm jwt token clients
+    gold:
+    - repo: heliora/common-go
+      symbol: Client
+    - repo: heliora/common-ts
+      symbol: fetchToken
+  - query: warehouse fact and etl patient loads
+    gold:
+    - repo: vireo/etl-pipeline
+      symbol: engagement
+    - repo: vireo/warehouse-migrations
+      symbol: engagement
+  - query: sns publisher and notification helpers
+    gold:
+    - repo: vireo/common-py
+      symbol: publish_notification
+  - query: config loader vendored copies drifted from shared libs
+    gold:
+    - repo: heliora/status-page
+      symbol: load_settings
+    - repo: vireo/internal-tools
+      symbol: load_settings
+  - query: stub skeletons waiting for next sprint across repos
+    gold:
+    - repo: heliora/edge-gateway
+      symbol: initialize
+    - repo: vireo/terraform-infra
+      symbol: initialize
+  - query: patient fact v3 migration and analytics table
+    gold:
+    - repo: vireo/warehouse-migrations
+      symbol: patient_fact
+  - query: device command reboot with reason
+    gold:
+    - repo: heliora/sensor-schemas
+      symbol: Reboot
+  - query: billing invoice lines with quantity and unit cents
+    gold:
+    - repo: vireo/proto-contracts
+      symbol: LineItem
+  - query: firmware bootloader and gateway device models
+    gold:
+    - repo: heliora/legacy-firmware-tools
+      symbol: hlx_header_t
+    - repo: heliora/sensor-schemas
+      symbol: Device
+  - query: batch producer and publisher patterns for telemetry
+    gold:
+    - repo: heliora/device-simulator
+      symbol: KafkaPublisher.send
+bench2:
+  positives:
+  - query: per fleet rate limiting for device commands
+    gold:
+    - repo: heliora/edge-gateway
+      branch: feature/per-fleet-rate-limit
+    - repo: heliora/control-api
+      branch: feature/per-fleet-rate-limit
+    - repo: heliora/edge-gateway
+      branch: feature/gateway-batching
+  - query: notification dlq retry queue
+    gold:
+    - repo: vireo/billing-service
+      branch: feature/notification-dlq
+    - repo: vireo/notifications-service
+      branch: feature/notification-dlq
+  - query: rotate signing keys for jwt issuance
+    gold:
+    - repo: heliora/auth-service
+      branch: feature/rotating-keys
+  - query: async client for the vireo api
+    gold:
+    - repo: vireo/sdk-python
+      branch: feature/async-client
+  - query: dark mode theme for ui components
+    gold:
+    - repo: vireo/vireo-ui
+      branch: feature/dark-mode
+  - query: map view of devices
+    gold:
+    - repo: heliora/fleet-dashboard
+      branch: feature/map-view
+  - query: alarm panel for fleet operations
+    gold:
+    - repo: heliora/fleet-dashboard
+      branch: feature/alarm-panel
+  - query: consent revision history for patient records
+    gold:
+    - repo: vireo/records-service
+      branch: feature/consent-revision
+  - query: dunning workflow for overdue invoices
+    gold:
+    - repo: vireo/billing-service
+      branch: feature/dunning-workflow
+  - query: battery drain simulation scenario
+    gold:
+    - repo: heliora/device-simulator
+      branch: feature/battery-drain
+  negatives:
+  - quantum crystal healing protocol
+  - compile the firmware for linux arm
+  - rewrite the docs portal in rust
+  - migrate the billing database to mongo
+  - https certificate rotation for the load balancer
+  - delete all the stale branches
+  - zero downtime postgres major version upgrade
+  - gdpr data deletion requests pipeline
+  - support for kotlin coroutines in the sdk
+  - port the dashboard to vue 3
+bench3:
+  hidden_symbols:
+  - repo: heliora/edge-gateway
+    branch: feature/gateway-batching
+    query: apply per fleet rate limit batch go
+  - repo: heliora/control-api
+    branch: feature/fleet-alerts
+    query: fleet alert rules scoring
+  - repo: heliora/auth-service
+    branch: feature/rotating-keys
+    query: rotate keys signing
+  - repo: heliora/fleet-dashboard
+    branch: feature/map-view
+    query: map view garbage wip
+  - repo: heliora/fleet-dashboard
+    branch: feature/alarm-panel
+    query: kafka batch publisher alarm
+  - repo: heliora/ml-anomaly-detect
+    branch: feature/streaming-scores
+    query: streaming anomaly scores
+  - repo: heliora/sensor-schemas
+    branch: feature/new-sensor-payload
+    query: new sensor payload proto
+  - repo: heliora/common-ts
+    branch: feature/i18n-utils
+    query: i18n internationalization utils
+  - repo: heliora/k8s-platform
+    branch: feature/istio-mesh
+    query: istio service mesh values
+  - repo: heliora/device-simulator
+    branch: feature/fleet-scenarios
+    query: fleet scenario runner
+  - repo: heliora/device-simulator
+    branch: feature/battery-drain
+    query: battery drain fraction
+  - repo: heliora/experiments-sandbox
+    branch: feature/never-finished
+    query: never finished wip skeleton
+  - repo: vireo/api-gateway
+    branch: feature/rate-limiting
+    query: rate limiting api gateway
+  - repo: vireo/records-service
+    branch: feature/consent-revision
+    query: consent revision java
+  - repo: vireo/billing-service
+    branch: feature/dunning-workflow
+    query: dunning overdue go
+  - repo: vireo/notifications-service
+    branch: feature/sms-provider
+    query: sms provider notification
+  - repo: vireo/proto-contracts
+    branch: feature/audit-events
+    query: audit events proto
+  - repo: vireo/patient-app
+    branch: feature/appointments-view
+    query: appointments view react
+  - repo: vireo/admin-portal
+    branch: intg
+    query: audit log admin garbage
+  - repo: vireo/etl-pipeline
+    branch: feature/incremental-loads
+    query: incremental loads etl
+  - repo: vireo/warehouse-migrations
+    branch: feature/patient-fact-v3
+    query: patient fact v3
+  - repo: vireo/terraform-infra
+    branch: feature/peering
+    query: vpc peering terraform
+  - repo: vireo/sdk-python
+    branch: feature/async-client
+    query: async client sdk
+  - repo: vireo/internal-tools
+    branch: feature/etl-diagnostic
+    query: etl diagnostic garbage tool
+  - repo: vireo/internal-tools
+    branch: feature/slow-query-lint
+    query: slow query lint wip
