@@ -5,6 +5,8 @@ Runs Claude Code headless (``claude -p``) on the same lookup tasks twice:
 * **A (baseline):** Read / Grep / Glob / read-only Bash over local clones of every repository of the corpus
   (all branches available through git).
 * **B (org-code-graph):** the same tools *plus* the org-code-graph MCP server.
+* **C (optional, ``--cbm-bin``):** the same tools *plus* codebase-memory-mcp, with every clone indexed as its own
+  project (``index_repository`` mode ``full``) in ``--cbm-cache``.
 
 The prompt is identical in both arms. Each run is isolated from the user's environment: no user/project settings,
 plugins, hooks or CLAUDE.md (``--setting-sources local`` from an empty workspace, ``--strict-mcp-config``), no
@@ -72,16 +74,27 @@ def make_workspace(cache: Path, dest: Path) -> None:
         print("cloned", target.relative_to(dest), file=sys.stderr)
 
 
-def write_mcp_configs(out_dir: Path, ocg_bin: str, cfg: str) -> tuple[Path, Path]:
-    empty = out_dir / "mcp_none.json"
-    empty.write_text(json.dumps({"mcpServers": {}}))
-    ocg = out_dir / "mcp_ocg.json"
-    ocg.write_text(json.dumps({"mcpServers": {"org-code-graph": {"command": ocg_bin, "args": ["serve", "-c", cfg]}}}))
-    return empty, ocg
+ARM_SERVER = {"A": None, "B": "org-code-graph", "C": "codebase-memory-mcp"}
+ARM_LABEL = {"A": "Read/Grep/Glob/git over clones of all repos (all branches)",
+             "B": "A + org-code-graph MCP", "C": "A + codebase-memory-mcp (one project per clone, full mode)"}
+
+
+def write_mcp_configs(out_dir: Path, ocg_bin: str, cfg: str, cbm_bin: str | None = None,
+                      cbm_cache: str | None = None) -> dict[str, Path]:
+    servers = {"A": {},
+               "B": {"org-code-graph": {"command": ocg_bin, "args": ["serve", "-c", cfg]}}}
+    if cbm_bin:
+        env = {"CBM_CACHE_DIR": cbm_cache} if cbm_cache else {}
+        servers["C"] = {"codebase-memory-mcp": {"command": cbm_bin, "args": [], "env": env}}
+    paths = {}
+    for arm, srv in servers.items():
+        paths[arm] = out_dir / f"mcp_{arm}.json"
+        paths[arm].write_text(json.dumps({"mcpServers": srv}))
+    return paths
 
 
 def run_one(arm: str, task: dict, workspace: Path, mcp: Path, model: str, max_turns: int) -> dict:
-    tools = BASE_TOOLS + (["mcp__org-code-graph"] if arm == "B" else [])
+    tools = BASE_TOOLS + ([f"mcp__{ARM_SERVER[arm]}"] if ARM_SERVER[arm] else [])
     cmd = ["claude", "-p", PROMPT.format(q=task["q"]), "--output-format", "json", "--model", model,
            "--setting-sources", "local", "--strict-mcp-config", "--mcp-config", str(mcp),
            "--allowedTools", *tools, "--disallowedTools", *DENY,
@@ -113,12 +126,12 @@ def total_tokens(r: dict) -> int:
 def report(results: list[dict], model: str) -> str:
     ok = [r for r in results if "error" not in r]
     lines = ["# Agent A/B: Claude Code with and without org-code-graph", "",
-             f"model `{model}` · {len({r['q'] for r in ok})} tasks · arm A = Read/Grep/Glob/git over clones of all "
-             "repos (all branches) · arm B = same + org-code-graph MCP · identical prompt, isolated settings", ""]
+             f"model `{model}` · {len({r['q'] for r in ok})} tasks · identical prompt, isolated settings", ""]
+    lines += [f"- arm {a}: {ARM_LABEL[a]}" for a in ARM_LABEL if any(r["arm"] == a for r in ok)] + [""]
     lines += ["| arm | correct | total tokens (median) | total tokens (sum) | output tokens (sum) | cost USD (sum) "
               "| turns (median) | wall s (median) |", "|---|---:|---:|---:|---:|---:|---:|---:|"]
     summary = {}
-    for arm in ("A", "B"):
+    for arm in ("A", "B", "C"):
         rs = [r for r in ok if r["arm"] == arm]
         if not rs:
             continue
@@ -128,9 +141,10 @@ def report(results: list[dict], model: str) -> str:
                      f"{sum(tt):,} | {sum(r['output'] for r in rs):,} | {summary[arm]['cost']:.2f} | "
                      f"{statistics.median(r['turns'] for r in rs):g} | "
                      f"{statistics.median(r['wall_s'] for r in rs):g} |")
-    if "A" in summary and "B" in summary and summary["A"]["tokens"]:
-        lines += ["", f"**B vs A:** tokens {100 * (1 - summary['B']['tokens'] / summary['A']['tokens']):+.0f}% saved · "
-                      f"cost {100 * (1 - summary['B']['cost'] / summary['A']['cost']):+.0f}% saved"]
+    for arm in ("B", "C"):
+        if "A" in summary and arm in summary and summary["A"]["tokens"]:
+            lines += ["", f"**{arm} vs A:** tokens {100 * (1 - summary[arm]['tokens'] / summary['A']['tokens']):+.0f}% "
+                          f"saved · cost {100 * (1 - summary[arm]['cost'] / summary['A']['cost']):+.0f}% saved"]
     lines += ["", "Total tokens = input + cache read + cache write + output, as reported by Claude Code "
               "(cache reads are billed at a fraction of input; cost USD reflects that).", "",
               "| task | arm | correct | tokens | cost | turns | wall s |", "|---|---|---|---:|---:|---:|---:|"]
@@ -149,6 +163,8 @@ def main() -> None:
     ap.add_argument("--config", required=True, help="org-code-graph.yaml of the indexed corpus (absolute path)")
     ap.add_argument("--make-workspace", help="org-code-graph cache dir: clone its bare mirrors into --workspace")
     ap.add_argument("--ocg-bin", default=shutil.which("org-code-graph") or "org-code-graph")
+    ap.add_argument("--cbm-bin", help="codebase-memory-mcp binary: enables arm C")
+    ap.add_argument("--cbm-cache", help="CBM_CACHE_DIR holding the codebase-memory index of the workspace clones")
     ap.add_argument("--model", default="sonnet")
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--max-turns", type=int, default=40)
@@ -162,13 +178,13 @@ def main() -> None:
     if args.make_workspace:
         make_workspace(Path(args.make_workspace).resolve(), ws)
     run_dir = Path(tempfile.mkdtemp(prefix="agent_ab_"))  # MCP configs hold local paths: keep them out of the repo
-    none_cfg, ocg_cfg = write_mcp_configs(run_dir, args.ocg_bin, str(Path(args.config).resolve()))
+    mcp_cfgs = write_mcp_configs(run_dir, args.ocg_bin, str(Path(args.config).resolve()), args.cbm_bin, args.cbm_cache)
     tasks = [TASKS[int(i)] for i in args.only.split(",")] if args.only else TASKS
     results = []
     for rep in range(args.reps):
         for task in tasks:
             for arm in args.arms.split(","):  # interleave arms so drift affects both equally
-                r = run_one(arm, task, ws, ocg_cfg if arm == "B" else none_cfg, args.model, args.max_turns)
+                r = run_one(arm, task, ws, mcp_cfgs[arm], args.model, args.max_turns)
                 r["rep"] = rep
                 results.append(r)
                 print(f"[{arm}] {task['q'][:50]:50} correct={r.get('correct')} tokens={total_tokens(r):,} "

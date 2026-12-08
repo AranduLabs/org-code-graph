@@ -524,9 +524,8 @@ fastembed with `BAAI/bge-small-en-v1.5` (local embeddings, no API), the MCP Pyth
 (GitHub / GitLab REST APIs), PyYAML, git, uv. No LLM or paid service is called at runtime.
 
 **AI tools used to build it:** the project was developed with Claude Code (Anthropic) as the main coding
-assistant: the implementation plan in [`codegraph_master_prompt.md`](codegraph_master_prompt.md) was written as a
-prompt and executed phase by phase, with the human author reviewing, testing against real organizations and
-directing each change. The benchmark corpus orgs (Heliora-Labss, vireo-health1) are fictional and were generated
+assistant: an implementation plan was written as a prompt and executed phase by phase, with the human author
+reviewing, testing against real organizations and directing each change. The benchmark corpus orgs (Heliora-Labss, vireo-health1) are fictional and were generated
 for this project. All code was written during the contest period (first commit 2026-12-03).
 
 ## License
