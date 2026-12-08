@@ -353,7 +353,7 @@ class CtagsRipgrep(CtagsIndex):
         return hits[: k * 3]
 
 
-CONTENDERS = ["G", "B0", "B1", "B2", "B4", "B5"]
+CONTENDERS = ["G", "B0", "B1", "B2", "B4", "B5", "C", "F"]
 
 
 def make(contender: str, db_path: str) -> object:
@@ -369,4 +369,10 @@ def make(contender: str, db_path: str) -> object:
         return RipgrepLLM()
     if contender == "B5":
         return CtagsRipgrep()
+    if contender == "C":
+        from adversaries import CodebaseMemoryMcp
+        return CodebaseMemoryMcp()
+    if contender == "F":
+        from adversaries import Graphify
+        return Graphify()
     raise ValueError(contender)

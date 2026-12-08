@@ -76,3 +76,59 @@ Honest product finding: **branch-only *undocumented* work is weakly discoverable
 - Reproduce: `OcgBenchCORPUS=…/org-fixture/test-corpus python bench/runner.py --json out.json`
   (G needs the project venv: `~/.local/share/uv/tools/org-code-graph/bin/python`).
 - Raw numbers: `bench/results_b1.json`, `bench/results_b2.json`, `bench/results_b3.json`.
+---
+
+## Adversaries added: codebase-memory-mcp (C) and graphify (F)
+
+Real competing products, indexed on the same corpus (checked-out default branches —
+both are branch-blind by architecture):
+
+- **C** = [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) v0.12.1 —
+  pure-C MCP server, 17 tools, BM25 over camelCase-split symbols with structural boosting
+  (Functions +10, Routes +8, Classes +5), per-repo `index_repository` projects.
+- **F** = [graphify](https://github.com/Graphify-Labs/graphify) — tree-sitter AST knowledge
+  graph (`graphify extract --code-only`), no vector store; deterministic node match over
+  id/label/docstring text, camelCase query split, stopword filter.
+
+### BENCH-1 (MRR / Recall@30, same 60 NL queries for everyone)
+
+| class | G (ours) | C (CBM) | F (graphify) |
+|---|---|---|---|
+| by_name | 0.256 | 0.036 | **0.372** / **0.40** |
+| by_behavior | **0.359** | 0.003 | 0.264 |
+| cross_language | **0.203** | 0.000 | 0.112 |
+| cross_repo | **0.063** | 0.000 | 0.015 |
+| avg latency | 0.3 s | 0.4–2.2 s | 0.15 s |
+
+**Honest reading:**
+
+- **F (graphify) beats G on by-name queries** (0.372 vs 0.256) — deterministic AST node
+  matching is *better than embeddings* when the query names the thing. Real finding, not
+  a harness artifact: its file/symbol/doc nodes rank exact names first.
+- **G wins everywhere else** — behavior, cross-language, cross-repo — where semantic
+  matching has to bridge phrasing and language boundaries (F drops to 0.11/0.02).
+- **C (CBM) underperforms both, but for structural reasons we verified by hand:**
+  1. BM25 is noise-sensitive to NL filler: "where is the X class defined" boosts junk
+     test names containing "where/used" over the gold symbol.
+  2. In identifier-mode ("kafka publisher", "KafkaPublisher") CBM *does* rank gold first
+     within a project — but its per-repo indexes merge badly: BM25 ranks aren't
+     calibrated across projects, so a junk hit in a big repo (rank 39) beats gold in a
+     small one (rank 11). No cross-project merged search exists (`cross-repo-intelligence`
+     mode only matches Routes/Channels).
+  - Identifier-mode supplementary run: C MRR 0.125 vs G 0.256 on the same gold set.
+
+### BENCH-2 / BENCH-3
+
+C and F score **0 by construction** — both index the checked-out tree only; they have
+no notion of other branches, so "is a colleague building this on a branch" is
+unanswerable and branch-only content is invisible. G remains the only tool that answers
+either (BENCH-2 F1 0.31; BENCH-3 coverage 15%).
+
+### Verdict vs adversaries
+
+The moat holds: **branch-awareness is unique** (BENCH-2/3), and semantic search beats
+deterministic matching on *intent* queries (behavior/cross-language/cross-repo).
+The one honest loss: **graphify's AST node match wins on by-name lookups** — if a user
+knows the identifier, a deterministic graph is faster (0.15 s) and more precise than
+embeddings. Worth stealing: graphify's exact-name-first ranking as a pre-filter over
+G's vector results.
