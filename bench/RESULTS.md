@@ -132,3 +132,12 @@ The one honest loss: **graphify's AST node match wins on by-name lookups** — i
 knows the identifier, a deterministic graph is faster (0.15 s) and more precise than
 embeddings. Worth stealing: graphify's exact-name-first ranking as a pre-filter over
 G's vector results.
+
+### Re-run confirmation (2026-12-08)
+
+Re-ran BENCH-1/2/3 with C and F on the current tree (post agent-A/B merge,
+`5a746b2`): every number reproduced **exactly** (BENCH-1 MRRs identical per
+class; BENCH-2 G F1 0.312 with FP@neg 15; BENCH-3 G 15%, C/F 0) — the suite is
+deterministic end-to-end (seed-42 corpus, fixed adapter scoring, product
+defaults unchanged). Reference numbers are therefore stable across machines
+given the published public orgs.
