@@ -45,11 +45,11 @@ $ org-code-graph overlap "score device health against a threshold"
 Two people, two repositories, two unmerged branches, the same feature: invisible to `grep`, ctags and provider code
 search, which only see the default branch. Answered in ~2 s.
 
-| | org-code-graph | grep / ctags baselines |
+| | org-code-graph | baselines / other tools |
 |---|---|---|
 | Lookup tasks: right function ranked #1 / in top 5 (50 tasks) | 74% / 94% | — |
 | Same tasks, tokens returned by the tools vs reading the files involved (modeled) | median 1.4k vs 13.6k per task (**86–91% fewer**) | — |
-| Real Claude Code runs, same prompt, with vs without the MCP server (10 tasks × 2) | **52% fewer tokens, 27% lower cost, ~2× faster** (median 20 s vs 38 s, 9 vs 16.5 turns); 20/20 correct in both arms | — |
+| Real Claude Code runs, same prompt, with vs without the MCP server (10 tasks × 2) | **52% fewer tokens, 27% lower cost, ~2× faster** (median 20 s vs 38 s, 9 vs 16.5 turns); 20/20 correct in both arms | codebase-memory-mcp in the same setup: 10% *more* tokens, 15% higher cost |
 | "Does this already exist?" by behavior, no names in the query (15 queries, MRR) | 0.36 | ≈ 0 |
 | In-flight work on other branches (10 planted twin features) | recall 0.39 | 0, by construction |
 | `review` of a feature branch | flags an identical copy on a colleague's branch in another repo | — |
@@ -506,7 +506,7 @@ Implementation notes and the validation of the original plan against relate-db 1
   produced by [`scripts/benchmark_tokens.py`](#measuring-the-savings) (`--auto 50 --reviews 10`). On reviews,
   `review_changes` returns *more* tokens than `git diff` for these small branches: its value is the information a
   diff does not have (callers outside the diff, duplicates, overlapping branches, endpoint consumers), not size.
-* [`bench/AGENT_AB.md`](bench/AGENT_AB.md): real Claude Code runs (`claude -p`, Sonnet) on 10 gold-labelled tasks, with vs without the MCP server, isolated settings, 2 repetitions. Script: [`bench/agent_ab.py`](bench/agent_ab.py).
+* [`bench/AGENT_AB.md`](bench/AGENT_AB.md): real Claude Code runs (`claude -p`, Sonnet) on 10 gold-labelled tasks, with vs without the MCP server, isolated settings, 2 repetitions, plus a codebase-memory-mcp arm. Script: [`bench/agent_ab.py`](bench/agent_ab.py).
 * [`bench/RESULTS.md`](bench/RESULTS.md): gold-labelled queries against grep/ctags baselines (BENCH-1 retrieval,
   BENCH-2 branch overlap, BENCH-3 branch-only coverage), with the product findings and limitations they revealed.
   Reproduce with [`bench/REPRODUCE.md`](bench/REPRODUCE.md).

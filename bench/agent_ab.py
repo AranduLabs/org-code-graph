@@ -143,8 +143,10 @@ def report(results: list[dict], model: str) -> str:
                      f"{statistics.median(r['wall_s'] for r in rs):g} |")
     for arm in ("B", "C"):
         if "A" in summary and arm in summary and summary["A"]["tokens"]:
-            lines += ["", f"**{arm} vs A:** tokens {100 * (1 - summary[arm]['tokens'] / summary['A']['tokens']):+.0f}% "
-                          f"saved · cost {100 * (1 - summary[arm]['cost'] / summary['A']['cost']):+.0f}% saved"]
+            dt = 100 * (summary[arm]["tokens"] / summary["A"]["tokens"] - 1)
+            dc = 100 * (summary[arm]["cost"] / summary["A"]["cost"] - 1)
+            lines += ["", f"**{arm} vs A:** {abs(dt):.0f}% {'fewer' if dt < 0 else 'more'} tokens · "
+                          f"{abs(dc):.0f}% {'lower' if dc < 0 else 'higher'} cost"]
     lines += ["", "Total tokens = input + cache read + cache write + output, as reported by Claude Code "
               "(cache reads are billed at a fraction of input; cost USD reflects that).", "",
               "| task | arm | correct | tokens | cost | turns | wall s |", "|---|---|---|---:|---:|---:|---:|"]
