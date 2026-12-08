@@ -1,0 +1,132 @@
+{
+  "bench1": {
+    "by_name": {
+      "G": {
+        "mrr": 0.256,
+        "recall": 0.267,
+        "avg_s": 0.44,
+        "calls": 15
+      },
+      "B0": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 1.78,
+        "calls": 15
+      },
+      "B1": {
+        "mrr": 0.171,
+        "recall": 0.133,
+        "avg_s": 0.61,
+        "calls": 15
+      },
+      "B4": {
+        "mrr": 0.1,
+        "recall": 0.2,
+        "avg_s": 1.2,
+        "calls": 15
+      },
+      "B5": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 1.81,
+        "calls": 15
+      }
+    },
+    "by_behavior": {
+      "G": {
+        "mrr": 0.359,
+        "recall": 0.333,
+        "avg_s": 0.59,
+        "calls": 15
+      },
+      "B0": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 2.01,
+        "calls": 15
+      },
+      "B1": {
+        "mrr": 0.005,
+        "recall": 0.0,
+        "avg_s": 0.15,
+        "calls": 15
+      },
+      "B4": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 1.69,
+        "calls": 15
+      },
+      "B5": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 1.49,
+        "calls": 15
+      }
+    },
+    "cross_language": {
+      "G": {
+        "mrr": 0.203,
+        "recall": 0.233,
+        "avg_s": 0.54,
+        "calls": 15
+      },
+      "B0": {
+        "mrr": 0.033,
+        "recall": 0.067,
+        "avg_s": 2.29,
+        "calls": 15
+      },
+      "B1": {
+        "mrr": 0.055,
+        "recall": 0.067,
+        "avg_s": 0.15,
+        "calls": 15
+      },
+      "B4": {
+        "mrr": 0.033,
+        "recall": 0.067,
+        "avg_s": 1.6,
+        "calls": 15
+      },
+      "B5": {
+        "mrr": 0.067,
+        "recall": 0.067,
+        "avg_s": 1.42,
+        "calls": 15
+      }
+    },
+    "cross_repo": {
+      "G": {
+        "mrr": 0.063,
+        "recall": 0.033,
+        "avg_s": 0.59,
+        "calls": 15
+      },
+      "B0": {
+        "mrr": 0.017,
+        "recall": 0.033,
+        "avg_s": 2.0,
+        "calls": 15
+      },
+      "B1": {
+        "mrr": 0.002,
+        "recall": 0.0,
+        "avg_s": 0.16,
+        "calls": 15
+      },
+      "B4": {
+        "mrr": 0.017,
+        "recall": 0.033,
+        "avg_s": 1.39,
+        "calls": 15
+      },
+      "B5": {
+        "mrr": 0.0,
+        "recall": 0.0,
+        "avg_s": 1.42,
+        "calls": 15
+      }
+    }
+  }
+}

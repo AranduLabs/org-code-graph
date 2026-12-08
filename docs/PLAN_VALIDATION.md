@@ -1,7 +1,7 @@
 # Plan validation (Phase 0 findings)
 
 Verified against `relate-db` 1.5.0, Universal Ctags 6.2.1, Python 3.11 on 2026-12-03.
-The master plan (`codegraph_master_prompt.md`) holds, with the adjustments below.
+The original implementation plan holds, with the adjustments below.
 
 ## Confirmed as written
 - `CREATE CONSTRAINT <name> IF NOT EXISTS FOR (n:L) REQUIRE n.p IS UNIQUE`

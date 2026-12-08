@@ -23,6 +23,119 @@ and helps agents understand code without reading whole files: one symbol's sourc
 tree, what it uses and who uses it (`trace_calls`). Measure the savings on your own org with
 [`scripts/benchmark_tokens.py`](#measuring-the-savings).
 
+**Who it's for:** engineers in organizations with many repositories and long-lived feature branches, and the AI
+coding agents working next to them. Today both only see the one repository they have open, at the branch that is
+checked out. So two people build the same feature in two services, nobody notices until review (or production),
+and the agent writes a third copy after spending tens of thousands of tokens reading whole files.
+
+## At a glance
+
+On the public benchmark corpus ([Heliora-Labss](https://github.com/Heliora-Labss) on GitHub +
+[vireo-health1](https://gitlab.com/vireo-health1) on GitLab: 31 repositories, 108 branches, 102,716 symbols):
+
+```text
+$ org-code-graph overlap "score device health against a threshold"
+⚠ possible overlap with work on 10 symbol(s):
+0.913  DeviceHealthScoringPolicy.applies(self, record: dict) -> bool  method · Python · Heliora-Labss/control-api
+        branch feature/fleet-alerts:features/device_health_scoring.py:21 new · Marta Iglesias · 2026-12-04
+0.913  DeviceHealthScoringPolicy.applies(self, record: dict) -> bool  method · Python · Heliora-Labss/device-simulator
+        branch feature/fleet-scenarios:features/device_health_scoring.py:21 new · Lucas Bergmann · 2026-12-05
+```
+
+Two people, two repositories, two unmerged branches, the same feature: invisible to `grep`, ctags and provider code
+search, which only see the default branch. Answered in ~2 s.
+
+| | org-code-graph | baselines / other tools |
+|---|---|---|
+| Lookup tasks: right function ranked #1 / in top 5 (50 tasks) | 74% / 94% | — |
+| Same tasks, tokens returned by the tools vs reading the files involved (modeled) | median 1.4k vs 13.6k per task (**86–91% fewer**) | — |
+| Real Claude Code runs, same prompt, with vs without the MCP server (10 tasks × 2) | **52% fewer tokens, 27% lower cost, ~2× faster** (median 20 s vs 38 s, 9 vs 16.5 turns); 20/20 correct in both arms | codebase-memory-mcp in the same setup: 10% *more* tokens, 15% higher cost |
+| "Does this already exist?" by behavior, no names in the query (15 queries, MRR) | 0.36 | ≈ 0 |
+| In-flight work on other branches (10 planted twin features) | recall 0.39 | 0, by construction |
+| `review` of a feature branch | flags an identical copy on a colleague's branch in another repo | — |
+| `duplicates --cross-repo` | 15 clusters; `load_settings()` copied into 30 repos on GitHub *and* GitLab → "extract a shared package" | — |
+
+Sources and caveats: [`bench/AGENT_AB.md`](bench/AGENT_AB.md) (agent runs), [`bench/TOKENS_corpus.md`](bench/TOKENS_corpus.md) (token benchmark) and
+[`bench/RESULTS.md`](bench/RESULTS.md) (gold-labelled retrieval vs baselines; read it for the limitations).
+
+## Try it (judges: start here)
+
+No API keys, no paid services, no LLM calls: embeddings run locally. A `GITHUB_TOKEN` is only needed for private
+repos or to lift GitHub's anonymous rate limit (60 requests/hour).
+
+```bash
+git clone https://github.com/AranduLabs/org-code-graph.git && cd org-code-graph
+./install.sh                     # git + Universal Ctags + uv + the CLI; ends with `org-code-graph doctor`
+```
+
+**A. 30 seconds: toy org, fully offline after install.**
+
+```bash
+python3 scripts/make_demo.py demo && cd demo
+org-code-graph sync                                   # ~10 s, downloads the embedding model once
+org-code-graph overlap "retry a payment that failed"  # Alice's unmerged retry_failed_charge
+org-code-graph viz wip                                # browser: all work in progress across the org
+```
+
+**B. ~5 minutes: the real corpus, pre-indexed** (31 repos on GitHub + GitLab, 534 MB download; import ≈ 10 s, `sync` ≈ 2 min).
+
+```bash
+mkdir corpus && cd corpus
+curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v1/org-code-graph-corpus.tgz
+org-code-graph import org-code-graph-corpus.tgz       # installs the graph + writes org-code-graph.yaml
+org-code-graph overlap "score device health against a threshold"
+org-code-graph search "publish telemetry frames to kafka with batching"
+org-code-graph duplicates --cross-repo
+org-code-graph viz org
+org-code-graph sync                                   # clones the mirrors (0 files re-parsed); then:
+org-code-graph review --repo Heliora-Labss/control-api --branch feature/fleet-alerts
+```
+
+**C. From scratch** (~50 min on a laptop): the same corpus without the archive, with this `org-code-graph.yaml`:
+
+```yaml
+database: {path: .org-code-graph/graph}
+cache_dir: .org-code-graph
+sources:
+  - {provider: github, org: Heliora-Labss}
+  - {provider: gitlab, group: vireo-health1}
+```
+
+**With a coding agent:** `claude mcp add org-code-graph -- org-code-graph serve -c $PWD/org-code-graph.yaml`, then
+ask Claude Code, from a clone of `control-api`: *"Add a policy that decides whether device health scoring applies to
+a telemetry record."* It calls `check_branch_overlap` and `find_similar_implementations` before writing code
+and points you to the two branches above. Setup for Cursor and OpenCode is [below](#mcp-server-for-coding-agents).
+
+## Why a graph: what Relate does here
+
+Relate is the only datastore: embedded in-process (`relate.connect`, no server), holding the graph, a 384-dim
+vector index and range indexes in one local directory. The use case depends on **relationships**, not only on
+similarity:
+
+* **Branches share content through the graph.** `(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob {sha})` makes every
+  file content-addressed: a file unchanged across 40 branches is one node, parsed and embedded once. Re-syncs only
+  touch blobs that are new to the graph.
+* **"In-flight work" is one query mixing vector search and graph patterns.** Overlap = semantically similar symbols
+  that are reachable from a non-default branch *and* have no identical body reachable from the default branch:
+
+  ```cypher
+  MATCH (s:Symbol) SEARCH s IN (VECTOR INDEX symbol_embedding FOR $v LIMIT $k) SCORE AS score
+  MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch)-[:CONTAINS_FILE]->(f:FileBlob)-[:DEFINES]->(s)
+  WHERE score >= $min_score AND NOT b.is_default
+    AND NOT EXISTS { MATCH (r)-[:HAS_BRANCH]->(d:Branch)-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s2:Symbol)
+                     WHERE d.is_default AND s2.body_hash = s.body_hash }
+  ```
+
+  (simplified from [`db/queries.py`](src/org_code_graph/db/queries.py)).
+* **Cross-repo contracts are edges.** `(:Symbol)-[:EXPOSES|CONSUMES]->(:Endpoint)` links a backend route to the
+  front-end hooks in other repositories that call it, so a review can say who breaks.
+* **Explorable.** `org-code-graph viz` renders any view (or your own Cypher) as an interactive graph, and agents
+  get read-only Cypher through the `run_cypher` MCP tool (write clauses rejected, transaction always rolled back).
+
+Call relationships are the one deliberate exception: symbols are shared by blob across branches and repos, so a
+stored `CALLS` edge would be wrong on some branches. Calls are kept as names and resolved per branch at query time
+(see [How it works](#how-it-works)).
+
 ## How it works
 
 ```
@@ -386,3 +499,36 @@ pytest -q -m "not slow"
 
 Implementation notes and the validation of the original plan against relate-db 1.5.0 are in
 [`docs/PLAN_VALIDATION.md`](docs/PLAN_VALIDATION.md).
+
+## Benchmarks
+
+* [`bench/TOKENS_corpus.md`](bench/TOKENS_corpus.md): tokens and retrieval quality on the public corpus,
+  produced by [`scripts/benchmark_tokens.py`](#measuring-the-savings) (`--auto 50 --reviews 10`). On reviews,
+  `review_changes` returns *more* tokens than `git diff` for these small branches: its value is the information a
+  diff does not have (callers outside the diff, duplicates, overlapping branches, endpoint consumers), not size.
+* [`bench/AGENT_AB.md`](bench/AGENT_AB.md): real Claude Code runs (`claude -p`, Sonnet) on 10 gold-labelled tasks, with vs without the MCP server, isolated settings, 2 repetitions, plus a codebase-memory-mcp arm. Script: [`bench/agent_ab.py`](bench/agent_ab.py).
+* [`bench/RESULTS.md`](bench/RESULTS.md): gold-labelled queries against grep/ctags baselines (BENCH-1 retrieval,
+  BENCH-2 branch overlap, BENCH-3 branch-only coverage), with the product findings and limitations they revealed.
+  Reproduce with [`bench/REPRODUCE.md`](bench/REPRODUCE.md).
+
+## Built with
+
+**Relate capabilities** (`relate-db` 1.5.0, embedded Python API): property graph with uniqueness constraints and
+range indexes; vector index + `SEARCH … IN (VECTOR INDEX …) SCORE AS score` combined with graph patterns,
+`EXISTS {}` subqueries and aggregations in a single Cypher query; full-text index (`symbol_text`); transactions
+(atomic blob batches and branch updates, always-rolled-back reads for `run_cypher`); directory store with concurrent read-only
+connections; graph results rendered with `neo4j-viz`.
+
+**Third-party tools and libraries:** Universal Ctags (symbols), tree-sitter via `tree-sitter-language-pack` (calls),
+fastembed with `BAAI/bge-small-en-v1.5` (local embeddings, no API), the MCP Python SDK, Typer + Rich (CLI), httpx
+(GitHub / GitLab REST APIs), PyYAML, git, uv. No LLM or paid service is called at runtime.
+
+**AI tools used to build it:** the project was developed with Claude Code (Anthropic) as the main coding
+assistant: an implementation plan was written as a prompt and executed phase by phase, with the human author
+reviewing, testing against real organizations and directing each change. The benchmark corpus orgs (Heliora-Labss, vireo-health1) are fictional and were generated
+for this project. All code was written during the contest period (first commit 2026-12-03).
+
+## License
+
+[Apache-2.0](LICENSE). Relate is a product of Neo4j, Inc., used here under its Apache-2.0 license; this project is
+not affiliated with or endorsed by Neo4j.

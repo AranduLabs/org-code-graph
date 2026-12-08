@@ -1,0 +1,242 @@
+{
+  "bench2": {
+    "C": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 13,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positives_on_negatives": 0,
+      "avg_s": 0.0
+    },
+    "F": {
+      "tp": 0,
+      "fp": 0,
+      "fn": 13,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "false_positives_on_negatives": 0,
+      "avg_s": 0.0
+    }
+  },
+  "bench3": {
+    "C": {
+      "coverage": 0.0,
+      "found": 0,
+      "total": 20,
+      "n_a": 5,
+      "per": [
+        {
+          "repo": "heliora/edge-gateway",
+          "branch": "feature/gateway-batching",
+          "found": false
+        },
+        {
+          "repo": "heliora/control-api",
+          "branch": "feature/fleet-alerts",
+          "found": false
+        },
+        {
+          "repo": "heliora/fleet-dashboard",
+          "branch": "feature/map-view",
+          "found": false
+        },
+        {
+          "repo": "heliora/fleet-dashboard",
+          "branch": "feature/alarm-panel",
+          "found": false
+        },
+        {
+          "repo": "heliora/ml-anomaly-detect",
+          "branch": "feature/streaming-scores",
+          "found": false
+        },
+        {
+          "repo": "heliora/sensor-schemas",
+          "branch": "feature/new-sensor-payload",
+          "found": false
+        },
+        {
+          "repo": "heliora/common-ts",
+          "branch": "feature/i18n-utils",
+          "found": false
+        },
+        {
+          "repo": "heliora/k8s-platform",
+          "branch": "feature/istio-mesh",
+          "found": false
+        },
+        {
+          "repo": "heliora/device-simulator",
+          "branch": "feature/fleet-scenarios",
+          "found": false
+        },
+        {
+          "repo": "heliora/experiments-sandbox",
+          "branch": "feature/never-finished",
+          "found": false
+        },
+        {
+          "repo": "vireo/records-service",
+          "branch": "feature/consent-revision",
+          "found": false
+        },
+        {
+          "repo": "vireo/billing-service",
+          "branch": "feature/dunning-workflow",
+          "found": false
+        },
+        {
+          "repo": "vireo/proto-contracts",
+          "branch": "feature/audit-events",
+          "found": false
+        },
+        {
+          "repo": "vireo/patient-app",
+          "branch": "feature/appointments-view",
+          "found": false
+        },
+        {
+          "repo": "vireo/admin-portal",
+          "branch": "intg",
+          "found": false
+        },
+        {
+          "repo": "vireo/warehouse-migrations",
+          "branch": "feature/patient-fact-v3",
+          "found": false
+        },
+        {
+          "repo": "vireo/terraform-infra",
+          "branch": "feature/peering",
+          "found": false
+        },
+        {
+          "repo": "vireo/sdk-python",
+          "branch": "feature/async-client",
+          "found": false
+        },
+        {
+          "repo": "vireo/internal-tools",
+          "branch": "feature/etl-diagnostic",
+          "found": false
+        },
+        {
+          "repo": "vireo/internal-tools",
+          "branch": "feature/slow-query-lint",
+          "found": false
+        }
+      ]
+    },
+    "F": {
+      "coverage": 0.0,
+      "found": 0,
+      "total": 20,
+      "n_a": 5,
+      "per": [
+        {
+          "repo": "heliora/edge-gateway",
+          "branch": "feature/gateway-batching",
+          "found": false
+        },
+        {
+          "repo": "heliora/control-api",
+          "branch": "feature/fleet-alerts",
+          "found": false
+        },
+        {
+          "repo": "heliora/fleet-dashboard",
+          "branch": "feature/map-view",
+          "found": false
+        },
+        {
+          "repo": "heliora/fleet-dashboard",
+          "branch": "feature/alarm-panel",
+          "found": false
+        },
+        {
+          "repo": "heliora/ml-anomaly-detect",
+          "branch": "feature/streaming-scores",
+          "found": false
+        },
+        {
+          "repo": "heliora/sensor-schemas",
+          "branch": "feature/new-sensor-payload",
+          "found": false
+        },
+        {
+          "repo": "heliora/common-ts",
+          "branch": "feature/i18n-utils",
+          "found": false
+        },
+        {
+          "repo": "heliora/k8s-platform",
+          "branch": "feature/istio-mesh",
+          "found": false
+        },
+        {
+          "repo": "heliora/device-simulator",
+          "branch": "feature/fleet-scenarios",
+          "found": false
+        },
+        {
+          "repo": "heliora/experiments-sandbox",
+          "branch": "feature/never-finished",
+          "found": false
+        },
+        {
+          "repo": "vireo/records-service",
+          "branch": "feature/consent-revision",
+          "found": false
+        },
+        {
+          "repo": "vireo/billing-service",
+          "branch": "feature/dunning-workflow",
+          "found": false
+        },
+        {
+          "repo": "vireo/proto-contracts",
+          "branch": "feature/audit-events",
+          "found": false
+        },
+        {
+          "repo": "vireo/patient-app",
+          "branch": "feature/appointments-view",
+          "found": false
+        },
+        {
+          "repo": "vireo/admin-portal",
+          "branch": "intg",
+          "found": false
+        },
+        {
+          "repo": "vireo/warehouse-migrations",
+          "branch": "feature/patient-fact-v3",
+          "found": false
+        },
+        {
+          "repo": "vireo/terraform-infra",
+          "branch": "feature/peering",
+          "found": false
+        },
+        {
+          "repo": "vireo/sdk-python",
+          "branch": "feature/async-client",
+          "found": false
+        },
+        {
+          "repo": "vireo/internal-tools",
+          "branch": "feature/etl-diagnostic",
+          "found": false
+        },
+        {
+          "repo": "vireo/internal-tools",
+          "branch": "feature/slow-query-lint",
+          "found": false
+        }
+      ]
+    }
+  }
+}
