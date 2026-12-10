@@ -95,15 +95,18 @@ Slide:
 | correct answers | 20/20 in both |
 | finding in-flight work on other branches (vs grep/ctags) | only tool that can |
 
-> "Measured with real Claude Code runs: same answers, half the tokens, twice as fast. One install
-> command, no API keys, reproducible on a public org. org-code-graph: a map and a compass
-> for an ocean of code."
+> "Measured with real Claude Code runs: same answers, half the tokens, twice as fast. We also
+> benchmarked against two real competitors: we win on intent queries and we're the only one that
+> sees branches at all; on plain by-name lookups graphify beats us — for now. This is two devs,
+> one week of evenings. With a couple of months to really learn Relate, we'll take that row too.
+> org-code-graph: a map and a compass for an ocean of code."
 
 ---
 
 ### Tips
 
-- Total speech is ≈ 230 words, about right for 1:55. Rehearse once with a timer.
+- Total speech is ≈ 255 words — about 1:55 at a normal pace; rehearse once with a timer and cut "One install
+  command, no API keys, reproducible on a public org" from the close if you run long.
 - Skip `endpoints` on Heliora: its routes come mostly from vendored Flask tests and look noisy.
 - Don't show the BENCH-2/3 absolute numbers (P 0.26, coverage 15%); the video should only claim what
   they support.
