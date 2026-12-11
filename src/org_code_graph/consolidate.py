@@ -224,7 +224,52 @@ def _similar_pairs(app: App, nodes: list[dict[str, Any]], min_score: float, link
             first.setdefault(r["id"], i)
     if len(first) < 2:
         return
-    for p in queries.similar_pairs(app.db, first, max(min_score, queries.SIMILARITY_STORE_MIN_SCORE)):
+    # the edges only hold pairs above the store floor; stores synced before v6 have none (e.g. a downloaded
+    # corpus that was never re-synced): both cases fall back to scoring the stored embeddings here
+    if min_score < queries.SIMILARITY_STORE_MIN_SCORE or not queries.has_similarity_edges(app.db):
+        _similar_pairs_embeddings(app, first, min_score, link)
+        return
+    for p in queries.similar_pairs(app.db, first, min_score):
         ia, ib = first.get(p["src"]), first.get(p["dst"])
         if ia is not None and ib is not None:
             link(ia, ib, "similar", p["score"])
+
+
+BLOCK = 1024
+
+
+def _similar_pairs_embeddings(app: App, first: dict[str, int], min_score: float, link) -> None:
+    """Fallback without SIMILAR_TO edges: link each symbol to its ``SIMILARITY_NEIGHBORS`` most similar
+    others above ``min_score`` (cosine on the stored embeddings, upper triangle, blocks of ``BLOCK`` rows)."""
+    try:
+        import numpy as np
+    except ImportError:  # pragma: no cover - numpy ships with fastembed
+        return
+    ids = list(first)
+    mat = np.zeros((len(ids), app.embedder.dim), dtype=np.float32)
+    have = np.zeros(len(ids), dtype=bool)
+    pos = {sid: n for n, sid in enumerate(ids)}
+    for start in range(0, len(ids), 2000):
+        for sid, vec in queries.symbol_embeddings(app.db, ids[start:start + 2000]).items():
+            if len(vec) == mat.shape[1]:
+                mat[pos[sid]] = vec
+                have[pos[sid]] = True
+    norms = np.linalg.norm(mat, axis=1, keepdims=True)
+    mat /= np.where(norms == 0, 1, norms)
+    cos_min = 2 * min_score - 1  # Relate score = (1 + cos) / 2
+    n = len(ids)
+    for start in range(0, n, BLOCK):
+        stop = min(start + BLOCK, n)
+        block = mat[start:stop] @ mat[start:].T  # columns: symbols from `start` on (upper triangle)
+        for r in range(stop - start):
+            if not have[start + r]:
+                continue
+            row = block[r, r + 1:]
+            if row.size == 0:
+                continue
+            k = min(queries.SIMILARITY_NEIGHBORS, row.size)
+            for c in np.argpartition(-row, k - 1)[:k].tolist():
+                if row[c] >= cos_min and have[start + r + 1 + c]:
+                    link(first[ids[start + r]], first[ids[start + r + 1 + c]], "similar",
+                         round((1 + float(row[c])) / 2, 4))
+        del block

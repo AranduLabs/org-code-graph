@@ -376,7 +376,7 @@ def _row(i, name, path, repo="acme/api", language="Python", qn=None, **kw):
             "language": language, "kind": "method", "loc": 10, "start_line": 1, "end_line": 10, **kw}
 
 
-def _consolidate(monkeypatch, rows, embeddings=None, **kw):
+def _consolidate(monkeypatch, rows, embeddings=None, edges=True, **kw):
     from org_code_graph import consolidate
     from org_code_graph.db import queries
 
@@ -398,6 +398,9 @@ def _consolidate(monkeypatch, rows, embeddings=None, **kw):
         return out
 
     monkeypatch.setattr(queries, "similar_pairs", fake_similar_pairs)
+    monkeypatch.setattr(queries, "has_similarity_edges", lambda db: edges)
+    monkeypatch.setattr(queries, "symbol_embeddings", lambda db, ids: {i: embeddings[i] for i in ids
+                                                                       if embeddings and i in embeddings})
     return consolidate.find_consolidation_candidates(_FakeApp(), min_lines=1, **kw)
 
 
@@ -453,6 +456,18 @@ def test_similar_clusters_are_size_capped(monkeypatch):
     rows = [_row(i, f"f{i}", f"m{i}.py", body_hash="same") for i in range(n)]
     out = _consolidate(monkeypatch, rows, min_score=2)
     assert [c["size"] for c in out["clusters"]] == [n]
+
+
+def test_similar_pairs_fall_back_to_embeddings_without_edges(monkeypatch):
+    # a store synced before v6 has no SIMILAR_TO edges, and a min_score below the store floor is not covered
+    # by them: both score the stored embeddings instead of reporting no similar code
+    emb = {"s0": [1.0, 0.0], "s1": [1.0, 0.05], "s2": [0.0, 1.0]}
+    rows = [_row(i, f"f{i}", f"m{i}.py") for i in range(3)]
+    for kw in ({"edges": False, "min_score": 0.95}, {"edges": True, "min_score": 0.5}):
+        out = _consolidate(monkeypatch, rows, embeddings=emb, **kw)
+        similar = [c for c in out["clusters"] if c["match"] == "similar"]
+        assert similar, kw
+        assert {m["id"] for m in similar[0]["members"]} >= {"s0", "s1"}, kw
 
 
 # -- C# supplement --------------------------------------------------------------------------------------------

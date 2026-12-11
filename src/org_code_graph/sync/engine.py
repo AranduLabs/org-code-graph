@@ -39,6 +39,7 @@ class SyncReport:
     similarity_pairs: int = 0
     similarity_symbols: int = 0
     endpoint_aliases: int = 0
+    call_edges_backfilled: int = 0
     repos_checked: int = 0
     branches_updated: int = 0
     branches_unchanged: int = 0
@@ -105,6 +106,7 @@ class SyncEngine:
             pruned = self.db.transaction(queries.prune_orphans)
             report.orphan_blobs_pruned = pruned["blobs"]
             report.orphan_symbols_pruned = pruned["symbols"]
+            report.call_edges_backfilled = queries.backfill_call_edges(self.db)
             report.similarity_pairs = self._materialize_similarity()
             report.similarity_symbols = self._similarity_symbols
             report.endpoint_aliases = queries.materialize_endpoint_aliases(self.db)

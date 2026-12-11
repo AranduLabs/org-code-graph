@@ -463,6 +463,18 @@ def find_symbol_id(db: GraphDB, repo: str, path: str, name: str, branch: str | N
     return rows[0]["id"] if rows else None
 
 
+def backfill_call_edges(db: GraphDB) -> int:
+    """Write ``(:Symbol)-[:CALLS]->(:CallName)`` for symbols indexed before v6 (they have ``calls`` but no
+    edges). Without it an incrementally synced old store is mixed, and the edge-based call queries would
+    silently skip every old symbol. Returns the number of symbols backfilled (0 once the store is current)."""
+    ids = [r["id"] for r in db.query("MATCH (s:Symbol) WHERE size(coalesce(s.calls, [])) > 0 "
+                                     "AND NOT EXISTS { MATCH (s)-[:CALLS]->(:CallName) } RETURN s.id AS id")]
+    for chunk in _chunks(ids, 1000):
+        db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) UNWIND s.calls AS n "
+                 "MERGE (cn:CallName {name:n}) MERGE (s)-[:CALLS]->(cn)", {"ids": chunk})
+    return len(ids)
+
+
 # -- similarity (SIMILAR_TO edges, materialized at sync time) ------------------------------
 # Written once per symbol by the sync engine (engine._materialize_similarity): per-symbol top-k vector
 # neighbors above the store floor, scored by Relate's vector index search. Every consumer (duplicates,
@@ -502,6 +514,19 @@ def write_similarity_pairs(db: GraphDB, pairs: list[dict[str, Any]], done_ids: I
                  "MERGE (a)-[t:SIMILAR_TO]->(b) ON CREATE SET t.score = r.score", {"rows": chunk})
     for chunk in _chunks(list(done_ids), 2000):
         db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) SET s.sim_done = true", {"ids": chunk})
+
+
+def has_similarity_edges(db: GraphDB) -> bool:
+    return db.query("MATCH (:Symbol)-[:SIMILAR_TO]->() RETURN count(*) AS n")[0]["n"] > 0
+
+
+def similarity_done(db: GraphDB, ids: Iterable[str]) -> set[str]:
+    """The given symbols whose own SIMILAR_TO search ran at sync (``sim_done``): only their edges are complete."""
+    out: set[str] = set()
+    for chunk in _chunks(sorted(set(ids)), 1000):
+        out.update(r["id"] for r in db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) WHERE s.sim_done = true "
+                                             "RETURN s.id AS id", {"ids": chunk}))
+    return out
 
 
 def similar_pairs(db: GraphDB, ids: Iterable[str], min_score: float) -> list[dict[str, Any]]:
@@ -622,7 +647,7 @@ def branch_callee_candidates(db: GraphDB, branch_id: str, ids: Iterable[str],
     if has_call_edges is None:
         has_call_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
     match = ("MATCH (root:Symbol {id: rid})-[:CALLS]->(cn:CallName) " if has_call_edges else
-             "MATCH (root:Symbol {id: rid}) UNWIND root.calls AS cn_name MATCH (cn:CallName {name: cn_name}) ")
+             "MATCH (root:Symbol {id: rid}) UNWIND root.calls AS cn_name ")  # pre-v6: no CallName nodes
     name_expr = "cn.name" if has_call_edges else "cn_name"
     q = ("UNWIND $ids AS rid " + match +
          "MATCH (d:Symbol {name: " + name_expr + "}) "
@@ -964,9 +989,10 @@ def matching_endpoints(db: GraphDB, keys: Iterable[str], rel: str = "CONSUMES", 
 
     if known:
         known_rows = [r for r in rows if r["key"] in known]
-        # the identical key itself (exact match), then its ALIASES edges (fuzzy flag on the edge)
+        # the identical key itself (exact match), then its ALIASES edges (fuzzy flag on the edge).
+        # One edge is stored per pair (smaller key -> larger key): traverse it undirected.
         for head_q, fuzzy in (("MATCH (e:Endpoint {key:k.key})", False),
-                              ("MATCH (:Endpoint {key:k.key})-[al:ALIASES]->(e:Endpoint)", None)):
+                              ("MATCH (:Endpoint {key:k.key})-[al:ALIASES]-(e:Endpoint)", None)):
             fuzzy_expr = "false" if fuzzy is False else "al.fuzzy"
             q = ("UNWIND $keys AS k " + head_q + site_join +
                  f"RETURN k.key AS key, e.key AS endpoint_key, {fuzzy_expr} AS fuzzy, s.id AS id, "

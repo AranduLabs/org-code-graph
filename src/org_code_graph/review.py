@@ -621,11 +621,15 @@ def _duplicates(app: App, ctx: Context, added: list[dict], vectors: dict[int, li
     # similar matches of symbols already in the graph come from their SIMILAR_TO edges (one traversal);
     # symbols the graph does not have (a worktree's uncommitted code) and databases indexed before the
     # edges existed fall back to one vector search per symbol
-    sim_ready = app.db.query("MATCH (:Symbol)-[:SIMILAR_TO]->() RETURN count(*) AS n")[0]["n"] > 0
+    # Only symbols whose own search ran at sync (sim_done: default-branch candidates) have complete edges;
+    # a synced feature branch's new symbols, short ones and scores below the store floor use the search.
     edge_matches: dict[str, list[dict[str, Any]]] = {}
     indexed = [e["head"]["id"] for e in added if e["head"].get("id")]
-    if sim_ready and indexed:
-        for m in queries.similar_matches(app.db, indexed, min_score):
+    done: set[str] = set()
+    if indexed and min_score >= queries.SIMILARITY_STORE_MIN_SCORE:
+        done = queries.similarity_done(app.db, indexed)
+    if done:
+        for m in queries.similar_matches(app.db, done, min_score):
             edge_matches.setdefault(m.pop("sid"), []).append(m)
 
     def skip(e: dict, repo: str, path: str, qn: str, seen: set) -> bool:
@@ -645,15 +649,15 @@ def _duplicates(app: App, ctx: Context, added: list[dict], vectors: dict[int, li
             seen.add((c["repo"], c["qualified_name"]))
             matches.append({"match": "clone", "score": 1.0, **{k: c[k] for k in ("repo", "path", "qualified_name", "kind",
                                                               "signature", "start_line", "id")}})
-        if s.get("id") in edge_matches:
-            for m in edge_matches[s["id"]]:
+        if s.get("id") in done:
+            for m in edge_matches.get(s["id"], []):
                 if skip(e, m["repo"], m["path"], m["qualified_name"], seen):
                     continue
                 seen.add((m["repo"], m["qualified_name"]))
                 matches.append({"match": "similar", "score": m["score"], "repo": m["repo"], "path": m["path"],
                                 "qualified_name": m["qualified_name"], "kind": m["kind"],
                                 "signature": m.get("signature"), "start_line": m.get("start_line"), "id": m["id"]})
-        elif n in vectors and (not sim_ready or not s.get("id")):
+        elif n in vectors:
             for h in queries.find_similar_implementations(app.db, vectors[n], top_k=MAX_MATCHES + 3, branches="main"):
                 if h["score"] < min_score:
                     continue
