@@ -8,98 +8,98 @@ built on Relate, proven with real benchmarks.
 
 ---
 
-## The moment it clicks
+## Inspiration
 
-Marta pushes `DeviceHealthScoringPolicy` on `feature/fleet-alerts` of `control-api`. The next day
-Lucas starts the same policy, same class name, in `device-simulator` — a repo Marta has never
-cloned. Nobody notices until code review.
+We build across several repositories with AI coding agents next to us, and kept running into the
+same problem. The code that matters is rarely on main of the repo you have open. It's on someone's
+unmerged branch, or in a service you never cloned. Two engineers end up building the same feature
+in two services, nobody notices until review, and the agent happily writes a third copy after
+spending tens of thousands of tokens reading whole files. Code search tools only look at default
+branches; agent tools only look at one repo. We wanted something that looks at the whole
+organization, all of its branches, the way a team actually works.
 
-Her AI agent doesn't notice either. It sees one repo, one checked-out branch, and would happily
-write a third copy. `grep`, ctags, GitHub search, Sourcegraph — every code intelligence tool is
-just as blind. They only index the default branch.
+## What it does
 
-`org-code-graph overlap "score device health against a threshold"` answers in ~2 s:
+org-code-graph indexes every repository and every active branch of a GitHub org or GitLab group
+into one local Relate graph. Developers use it from a CLI and coding agents use it over MCP. It
+answers the questions you should ask before writing code:
 
-```
-0.913  DeviceHealthScoringPolicy.applies  · control-api   branch feature/fleet-alerts    new · Marta Iglesias
-0.913  DeviceHealthScoringPolicy.applies  · device-simulator  branch feature/fleet-scenarios  new · Lucas Bergmann
-```
+- **Does this already exist?** Semantic search over functions, classes and methods across all
+  repos, in any language.
+- **Is someone already building it?** `overlap` finds similar work on unmerged branches, with
+  author and date.
+- **What does this diff really change?** `review` works on symbols instead of lines. It flags
+  callers outside the diff that break, code the diff duplicates, colleagues' branches doing the
+  same thing, and front-end consumers of a changed endpoint. It also runs as a pre-commit hook.
+- **What can we consolidate?** `duplicates` finds copies and renamed clones across repos and
+  suggests a shared package.
+- **Who calls this endpoint?** `endpoints` matches backend routes to client calls in other repos.
 
-Two people, two repos, two unmerged branches, the same feature. Found before anyone wastes a week.
+On our public 31-repo corpus, real Claude Code runs with org-code-graph gave the same correct
+answers (20/20) with 52% fewer tokens and in about half the time compared with grep/git over full
+clones.
 
-## Why nobody has solved this
+## How we built it
 
-AI coding agents are the biggest productivity leap in a decade. They're also the biggest **waste
-accelerator** nobody's talking about. Every agent operates in a silo — one repo, one branch. It
-can't see that Marta pushed the same feature yesterday, or that Lucas is working on it right now.
-The result isn't just duplicate code — it's duplicate tokens, duplicate review time, duplicate
-bugs. Your agent is burning your API budget writing code that already exists.
+- Python CLI (Typer) and MCP server, with Relate embedded in-process as the only datastore.
+- Bare git mirrors, no checkouts: we read every branch with `for-each-ref`, `ls-tree` and
+  `cat-file --batch`. Files are content-addressed (`Branch` → `FileBlob {sha}` → `Symbol`), so a
+  file unchanged across 40 branches is parsed and embedded once, and re-syncs only touch new
+  blobs.
+- Universal Ctags extracts symbols; tree-sitter extracts calls and recovers methods ctags misses.
+- fastembed (`bge-small-en-v1.5`) runs embeddings locally: no API keys, no paid services. Each
+  symbol is embedded from its name, signature, docstring, called names and an excerpt of its body.
+- Relate holds the graph, a vector index and full-text and range indexes. The key query mixes both
+  worlds: `SEARCH … IN (VECTOR INDEX …)` for semantic similarity, plus a graph `NOT EXISTS {}`
+  pattern that keeps only symbols absent from the default branch. That's what "in-flight work"
+  means.
+- `EXPOSES` / `CONSUMES` edges to `Endpoint` nodes connect HTTP routes across repositories.
+- `export` / `import` shares a ready-made graph, so a teammate (or a judge) skips the first sync.
+- Benchmarks run on two fictional public orgs we published with planted ground truth. They include
+  gold-labelled retrieval, branch overlap, a token benchmark, and real `claude -p` A/B runs
+  against no tool and against codebase-memory-mcp.
 
-The reason nobody has solved this is architectural. Every code intelligence tool indexes only the
-default branch. But the code that matters — the code being written *right now* — lives on
-unmerged branches. To see it, you need to index every branch of every repo, deduplicate files by
-content hash so you don't re-parse the same blob 40 times, and mix vector search with graph
-traversal so you can ask "similar, but not on `main`."
+## Challenges we ran into
 
-## How Relate makes it possible
+- **Calls across shared symbols.** A symbol lives in a blob shared across branches and repos, so a
+  stored `CALLS` edge would be wrong on some branches. We store called names and resolve them per
+  branch at query time.
+- **Parsers miss things.** Universal Ctags skipped about 15% of the methods of a real ASP.NET API
+  (multi-line attributes and nullable defaults), and it indexed import aliases as symbols. We
+  added a tree-sitter recovery pass and an index version that tells users when to reindex.
+- **Embedding scores cluster high.** With bge-small, nonsense queries score 0.80–0.81 against
+  branch-only code, right at our default threshold, which produced false-positive overlaps.
+  Long-lived branches (`stable`, `release/*`, `dependabot/*`) also looked like "work in progress"
+  until we excluded them.
+- **First sync is slow.** About 50 minutes for 31 repos and 100k symbols. Export/import brings a
+  teammate to a working graph in about 10 seconds.
+- **Being honest with benchmarks.** Our first harness had bugs, and our first token number came
+  from a modeled baseline. We replaced the headline with real agent runs (52%) and kept the
+  limitations in the repo.
 
-Three things have to be true for that answer to exist, and each is only practical because Relate
-is an **embedded** database:
+## Accomplishments that we're proud of
 
-1. **Index all active branches of every repo** — 108 branches across 31 repos (GitHub + GitLab)
-   in the demo corpus. No server, no per-branch cost, one local directory. Relate's embedded
-   architecture makes this zero-infrastructure.
+- A question no comparable tool answers: "is a colleague already building this on another branch?"
+  Grep, ctags, codebase-memory-mcp and graphify all score 0 there by construction.
+- Measured, not claimed: in real Claude Code runs, half the tokens and about 2× faster with the
+  same accuracy, while codebase-memory-mcp in the same setup used 10% more tokens than no tool.
+- Judges can try it in minutes: one install command, a toy demo in 30 seconds, and the real
+  31-repo corpus pre-indexed as a release.
+- Built in about a week (first commit Dec 3), with 102 automated tests, GitHub and GitLab support,
+  and a reproducible public benchmark corpus.
 
-2. **Content-address every file.** `(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob {sha})` means
-   a file unchanged across 40 branches is one node, parsed and embedded once. Re-syncs only touch
-   blobs that are new to the graph. Without this, indexing every branch would be 40× the work.
+## What we learned
 
-3. **Mix vector search with graph traversal in one Cypher query.** `overlap` finds semantically
-   similar symbols, then the graph filters to only those *not on the default branch*. That's a
-   single query mixing embeddings with graph patterns — only possible because Relate keeps
-   vectors, full-text, and the graph in one embedded store.
-
-## What else the graph answers
-
-The graph keeps paying after the catch:
-
-- **"What does this diff break?"** — `review`: symbols not lines, callers outside the diff,
-  endpoint consumers in other repos.
-- **"What could we consolidate?"** — `duplicates --cross-repo`: one config loader copied into
-  30 repos across both GitHub and GitLab orgs.
-- **"Who calls this endpoint from the other repos?"** — `endpoints`: front-end hooks behind a
-  backend route, matched across languages and frameworks.
-- **"Show me the source of one symbol, not the whole file."** — `get_symbol_source` + `trace_calls`
-  let agents read exactly what they need, measured at **52% fewer tokens**.
-
-## The receipt
-
-Real Claude Code runs, same 10 tasks, with vs without the org-code-graph MCP server:
-
-| | without org-code-graph | with org-code-graph |
-|---|---|---|
-| **tokens (median)** | 217,575 | 86,969 |
-| **time per task (median)** | 37.85 s | 20.35 s |
-| **correct answers** | 20/20 | 20/20 |
-| **finding in-flight work on other branches** | impossible | ✓ |
-
-**52% fewer tokens, ~2× faster, same accuracy.** Same answers, half the cost.
-
-We also benchmarked against two real competitors — [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp)
-(BM25) and [graphify](https://github.com/Graphify-Labs/graphify) (AST graph) — same corpus, planted gold labels,
-published protocol. We win on intent queries (behavioral, cross-language, cross-repo) and we're the **only** tool
-that can even attempt "is a colleague building this on another branch?" — the others are structurally branch-blind.
-One honest loss: on by-name lookups graphify's deterministic AST match beats our embeddings. It's next on our
-steal list.
-
-## The underdog close
-
-This is two developers, evenings and weekends, one week — already at parity or better with two purpose-built
-competitors, with an architectural moat no checked-out-tree indexer can cross. Given a couple of months to really
-learn Relate — query plans, per-language embeddings, the exact-name pre-filter — we intend to take that last row
-too, and publish the benchmarks that prove it.
-
-**org-code-graph: shared memory for AI agents, built on Relate.**
+- **Relationships carry the use case, not only similarity.** "Similar code" is easy; "similar code
+  that exists on a feature branch but not on main, by someone else, in another repo" is a graph
+  question. Having vectors and graph patterns in one Relate query made it a single query instead
+  of a pipeline.
+- **Embeddings are not always the answer.** graphify's exact AST name matching beats our vectors
+  when the user already knows the identifier. An exact-name-first stage belongs in front of
+  semantic search.
+- **Tokens are not cost.** Most of an agent's tokens are cache reads, so 52% fewer tokens became
+  27% lower cost. Report both.
+- **Modeled savings overstate.** Measure with the real agent.
 
 ---
 
