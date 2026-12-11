@@ -1,7 +1,7 @@
 # Toy Relate store (for inspection only)
 
 > **The store that matters is the release asset**
-> [`corpus-v1/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v1)
+> [`corpus-v3/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v3)
 > (534 MB, too large for git): the real corpus of 31 repositories on GitHub + GitLab, 108 branches and
 > ~103k symbols, exported by `org-code-graph export` and installed by `org-code-graph import` (README →
 > [Try it, option B](../../README.md#try-it-judges-start-here)). Use that one to see the use case.
