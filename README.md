@@ -33,7 +33,7 @@ The reason is architectural. Every code intelligence tool indexes only the defau
 code that matters — the code being written *right now* — lives on unmerged branches. To see it,
 you need three things, and each is only practical because Relate is an **embedded** database:
 
-1. **Index all active branches of every repo** — 108 branches across 31 repos (GitHub + GitLab)
+1. **Index all active branches of every repo** — 109 branches across 31 repos (GitHub + GitLab)
    in the demo corpus. No server, no per-branch cost, one local directory. Relate's embedded
    architecture makes this zero-infrastructure.
 
@@ -80,7 +80,7 @@ take the last row too, and publish the benchmarks that prove it.
 ## At a glance
 
 On the public benchmark corpus ([Heliora-Labss](https://github.com/Heliora-Labss) on GitHub +
-[vireo-health1](https://gitlab.com/vireo-health1) on GitLab: 31 repositories, 108 branches, 102,716 symbols):
+[vireo-health1](https://gitlab.com/vireo-health1) on GitLab: 31 repositories, 109 branches, 102,716 symbols):
 
 ```text
 $ org-code-graph overlap "score device health against a threshold"
@@ -96,15 +96,15 @@ search, which only see the default branch. Answered in ~2 s.
 
 | | org-code-graph | baselines / other tools |
 |---|---|---|
-| Lookup tasks: right function ranked #1 / in top 5 (50 tasks) | 74% / 94% | — |
-| Same tasks, tokens returned by the tools vs reading the files involved (modeled) | median 1.4k vs 13.6k per task (**86–91% fewer**) | — |
+| Lookup tasks: right function ranked #1 / in top 5 (50 tasks) | 66% / 92% | — |
+| Same tasks, tokens returned by the tools vs reading the files involved (modeled) | median 1.4k vs 13.3k per task (**84–92% fewer**) | — |
 | Real Claude Code runs, same prompt, with vs without the MCP server (10 tasks × 2) | **52% fewer tokens, 27% lower cost, ~2× faster** (median 20 s vs 38 s, 9 vs 16.5 turns); 20/20 correct in both arms | codebase-memory-mcp in the same setup: 10% *more* tokens, 15% higher cost |
-| "Does this already exist?" by behavior, no names in the query (15 queries, MRR) | 0.36 | ≈ 0 |
-| In-flight work on other branches (10 planted twin features) | recall 0.39 | 0, by construction |
+| "Does this already exist?" by behavior, no names in the query (15 queries, MRR) | 0.45 | ≈ 0 |
+| In-flight work on other branches (10 planted twin features) | recall 0.46 | 0, by construction |
 | `review` of a feature branch | flags an identical copy on a colleague's branch in another repo | — |
 | `duplicates --cross-repo` | 15 clusters; `load_settings()` copied into 30 repos on GitHub *and* GitLab → "extract a shared package" | — |
 
-Sources and caveats: [`bench/AGENT_AB.md`](bench/AGENT_AB.md) (agent runs), [`bench/TOKENS_corpus.md`](bench/TOKENS_corpus.md) (token benchmark) and
+Sources and caveats: [`bench/AGENT_AB.md`](bench/AGENT_AB.md) (agent runs, measured on an earlier local store; the other rows on the corpus-v3 release), [`bench/TOKENS_corpus.md`](bench/TOKENS_corpus.md) (token benchmark) and
 [`bench/RESULTS.md`](bench/RESULTS.md) (gold-labelled retrieval vs baselines; read it for the limitations).
 
 ## We tested ourselves against two real competitors — here's where we honestly lose
@@ -118,13 +118,14 @@ shipping competitors: [codebase-memory-mcp](https://github.com/DeusData/codebase
 | query type | us | them |
 |---|---|---|
 | behavioral / cross-language / cross-repo intent ("does this already exist, by what it does") | **wins** | blind (rg, ctags, CBM ≈ 0) |
-| "is a colleague building this on another branch?" | **only contender** (F1 0.31; every baseline 0 by construction — they never index branches) |
-| **by-name lookup** ("the `kafka_publisher` function") | **loses** | graphify's deterministic AST match (MRR 0.372 vs our 0.256; faster, more precise) |
+| "is a colleague building this on another branch?" | **only contender** (F1 0.40; every baseline 0 by construction — they never index branches) |
+| **by-name lookup** ("the `kafka_publisher` function") | **loses** | graphify's deterministic AST match (MRR 0.372 vs our 0.219; faster, more precise) |
 
 **What we do with that loss:** we say when to use the other tool — if you know the identifier, a deterministic
 graph is better than embeddings, and graphify's exact-name-first ranking is next on our steal list as a pre-filter
-over our vector results. We also found and fixed the failure mode in our own defaults along the way (an overlap
-score floor of 0.8 admits ~1.5 false pairs per nonsense query; 0.85 eliminates them at no recall cost).
+over our vector results. We also found a failure mode in our own defaults along the way: an overlap
+score floor of 0.8 admits ~1.8 false pairs per nonsense query; 0.85 eliminates them all, at the cost of one
+true pair (recall 0.46 → 0.38).
 
 **Where we're starting from:** this is two developers, evenings and weekends, one week. At parity-or-better with
 two purpose-built competitors already, and the branch-awareness moat is architectural — nobody who indexes a
@@ -139,7 +140,7 @@ repos or to lift GitHub's anonymous rate limit (60 requests/hour).
 
 > **Where the persistent Relate store is:** the main one is the release asset
 > [`corpus-v3/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v3),
-> a Relate directory store for the real corpus (31 repos, 108 branches, ~103k symbols; 534 MB, too large for git).
+> a Relate directory store for the real corpus (31 repos, 109 branches, ~103k symbols; 536 MB, too large for git).
 > Option B below installs it. A ~150 KB toy store is also committed at
 > [`examples/demo-graph/graph/`](examples/demo-graph/) so you can open a store straight from the clone, but
 > it's only for inspection: the use case is in the corpus.

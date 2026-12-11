@@ -2,9 +2,9 @@
   "bench1": {
     "by_name": {
       "G": {
-        "mrr": 0.256,
-        "recall": 0.267,
-        "avg_s": 0.44,
+        "mrr": 0.219,
+        "recall": 0.2,
+        "avg_s": 0.63,
         "calls": 15
       },
       "B0": {
@@ -34,9 +34,9 @@
     },
     "by_behavior": {
       "G": {
-        "mrr": 0.359,
-        "recall": 0.333,
-        "avg_s": 0.59,
+        "mrr": 0.447,
+        "recall": 0.433,
+        "avg_s": 0.12,
         "calls": 15
       },
       "B0": {
@@ -66,9 +66,9 @@
     },
     "cross_language": {
       "G": {
-        "mrr": 0.203,
+        "mrr": 0.257,
         "recall": 0.233,
-        "avg_s": 0.54,
+        "avg_s": 0.12,
         "calls": 15
       },
       "B0": {
@@ -98,9 +98,9 @@
     },
     "cross_repo": {
       "G": {
-        "mrr": 0.063,
-        "recall": 0.033,
-        "avg_s": 0.59,
+        "mrr": 0.113,
+        "recall": 0.1,
+        "avg_s": 0.12,
         "calls": 15
       },
       "B0": {

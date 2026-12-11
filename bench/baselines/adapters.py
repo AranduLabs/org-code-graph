@@ -96,12 +96,9 @@ class OrgCodeGraph:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self.stats = Stats()
-        from org_code_graph.config import load_config  # noqa: E402
         from org_code_graph.db.client import GraphDB  # noqa: E402
         from org_code_graph.db import queries  # noqa: E402
         from org_code_graph.parsing.embeddings import FastEmbedder  # noqa: E402
-        cfg = load_config(os.path.join(os.path.dirname(__file__), "..", "..", "..",
-                                        "sync-heliora", "org-code-graph.yaml"))
         self.db = GraphDB(self.db_path, read_only=True)
         self.queries = queries
         self.embedder = FastEmbedder(cache_dir=os.path.dirname(self.db_path))
