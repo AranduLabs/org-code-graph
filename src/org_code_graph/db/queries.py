@@ -588,23 +588,20 @@ def branch_symbol(db: GraphDB, branch_id: str, symbol_id: str) -> dict[str, Any]
 
 
 def branch_definitions(db: GraphDB, branch_id: str, names: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
-    """Callable symbols of a branch whose plain name is in ``names``, grouped by name. The grouping
-    happens in the database (``UNWIND`` + ``collect``); Python only shapes the result."""
+    """Callable symbols of a branch whose plain name is in ``names``, grouped by name.
+
+    Matched from the branch's files with a plain ``RETURN`` (the shape Relate runs fast): starting from the
+    name would expand every definition of a common name (`__init__`, `get`) across the whole corpus, and
+    grouping/ordering inside Cypher made the same match much slower on the 103k-symbol corpus."""
     names = sorted(set(names))
     out: dict[str, list[dict[str, Any]]] = {}
     for chunk in _chunks(names, 1000):
-        rows = db.query(
-            "UNWIND $names AS n MATCH (s:Symbol {name:n}) "
-            "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
-            "WHERE NOT s.kind IN $nc "
-            "WITH n, s, min(c.path) AS path "
-            "WITH n, path, s ORDER BY n, path, s.start_line "
-            "RETURN n AS name, collect({id: s.id, name: s.name, qualified_name: s.qualified_name, "
-            "kind: s.kind, path: path, start_line: s.start_line, end_line: s.end_line, "
-            "calls: s.calls}) AS defs",
-            {"b": branch_id, "names": chunk, "nc": list(_NOT_CALLABLE)})
-        for r in rows:
-            out.setdefault(r["name"], []).extend(r["defs"])
+        rows = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol) "
+                        f"WHERE s.name IN $names RETURN {_NODE_RETURN}, s.calls AS calls",
+                        {"b": branch_id, "names": chunk})
+        for r in _dedupe_rows(rows):
+            if r["kind"] not in _NOT_CALLABLE:
+                out.setdefault(r["name"], []).append(r)
     return out
 
 
@@ -621,14 +618,12 @@ def branch_callers(db: GraphDB, branch_id: str, names: Iterable[str]) -> list[di
         if has_edges:
             q = ("UNWIND $names AS n MATCH (cn:CallName {name:n})<-[:CALLS]-(s:Symbol) "
                  "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
-                 "WHERE NOT s.kind IN $nc "
                  "WITH s.id AS sid, s, min(c.path) AS path, collect(DISTINCT n) AS h "
                  "RETURN sid AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
                  "s.start_line AS start_line, s.end_line AS end_line, s.calls AS calls, path, h AS hits")
         else:
             q = ("UNWIND $names AS n MATCH (s:Symbol) WHERE n IN s.calls "
                  "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
-                 "WHERE NOT s.kind IN $nc "
                  "WITH s.id AS sid, s, min(c.path) AS path, collect(DISTINCT n) AS h "
                  "RETURN sid AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
                  "s.start_line AS start_line, s.end_line AS end_line, s.calls AS calls, path, h AS hits")
@@ -641,27 +636,22 @@ def branch_callers(db: GraphDB, branch_id: str, names: Iterable[str]) -> list[di
 
 def branch_callee_candidates(db: GraphDB, branch_id: str, ids: Iterable[str],
                             has_call_edges: bool | None = None) -> dict[str, dict[str, list[dict[str, Any]]]]:
-    """Per frontier symbol, per called name, the branch's definitions of that name — one Cypher query
-    per hop instead of a Python fetch-and-resolve. Returns ``{symbol_id: {name: [candidate, ...]}}``;
+    """Per frontier symbol, per called name, the branch's definitions of that name — two Cypher queries
+    per hop (called names through the CALLS edges, then the branch's definitions of them). Returns ``{symbol_id: {name: [candidate, ...]}}``;
     names with no definition on the branch are absent (the caller lists them as external)."""
-    if has_call_edges is None:
-        has_call_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
-    match = ("MATCH (root:Symbol {id: rid})-[:CALLS]->(cn:CallName) " if has_call_edges else
-             "MATCH (root:Symbol {id: rid}) UNWIND root.calls AS cn_name ")  # pre-v6: no CallName nodes
-    name_expr = "cn.name" if has_call_edges else "cn_name"
-    q = ("UNWIND $ids AS rid " + match +
-         "MATCH (d:Symbol {name: " + name_expr + "}) "
-         "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(d) "
-         "WHERE NOT d.kind IN $nc "
-         "WITH rid, " + name_expr + " AS name, d, min(c.path) AS path "
-         "WITH rid, name, d, path ORDER BY name, path, d.start_line "
-         "RETURN rid, name, collect({id: d.id, name: d.name, qualified_name: d.qualified_name, kind: d.kind, "
-         "path: path, start_line: d.start_line, end_line: d.end_line, calls: d.calls}) AS cands")
-    out: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    # the called names are read from Symbol.calls (the CALLS edges are written from exactly that list):
+    # following outgoing CALLS edges from a symbol costs ~140 ms a lookup in Relate on the 103k-symbol
+    # corpus, the property read well under 1 ms. The edges still serve the caller direction, where the
+    # traversal starts from the CallName node and is fast.
+    q = "UNWIND $ids AS rid MATCH (s:Symbol {id: rid}) RETURN rid, s.calls AS names"
+    called: dict[str, list[str]] = {}
     for chunk in _chunks(list(ids), 500):
-        for r in db.query(q, {"ids": chunk, "b": branch_id, "nc": list(_NOT_CALLABLE)}):
-            out.setdefault(r["rid"], {})[r["name"]] = r["cands"]
-    return out
+        for r in db.query(q, {"ids": chunk}):
+            called[r["rid"]] = r["names"] or []
+    # the definitions are matched from the branch's files (branch_definitions), not from the name across the
+    # whole corpus: a common name (`__init__`, `get`) has thousands of definitions, almost none on this branch
+    defs = branch_definitions(db, branch_id, {n for names in called.values() for n in names})
+    return {rid: {n: defs[n] for n in names if n in defs} for rid, names in called.items()}
 
 
 def branch_caller_candidates(db: GraphDB, branch_id: str, rows: list[dict[str, Any]],
@@ -684,7 +674,8 @@ def branch_caller_candidates(db: GraphDB, branch_id: str, rows: list[dict[str, A
          "  MATCH (:Branch {id:$b})-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(d:Symbol {name: row.name}) "
          "  WHERE NOT d.kind IN $nc RETURN count(DISTINCT d.id) AS ndefs } " + match +
          "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(caller) "
-         "WHERE NOT caller.kind IN $nc "
+         # no kind filter on the caller: a Rust `impl` block cannot be called but does call (main lists it);
+         # _NOT_CALLABLE only applies to the definitions a call may resolve to
          "WITH row, ndefs, caller, min(c.path) AS path "
          "OPTIONAL MATCH (caller)<-[:DEFINES]-(fb:FileBlob) "
          "OPTIONAL MATCH (fb)-[:DEFINES]->(loc:Symbol {name: row.name}) WHERE NOT loc.kind IN $nc "
