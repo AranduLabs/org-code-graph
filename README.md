@@ -107,7 +107,7 @@ No API keys, no paid services, no LLM calls: embeddings run locally. A `GITHUB_T
 repos or to lift GitHub's anonymous rate limit (60 requests/hour).
 
 > **Where the persistent Relate store is:** the main one is the release asset
-> [`corpus-v1/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v1),
+> [`corpus-v3/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v3),
 > a Relate directory store for the real corpus (31 repos, 108 branches, ~103k symbols; 534 MB, too large for git).
 > Option B below installs it. A ~150 KB toy store is also committed at
 > [`examples/demo-graph/graph/`](examples/demo-graph/) so you can open a store straight from the clone, but
@@ -131,7 +131,7 @@ org-code-graph viz wip                                # browser: all work in pro
 
 ```bash
 mkdir corpus && cd corpus
-curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v1/org-code-graph-corpus.tgz
+curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v3/org-code-graph-corpus.tgz
 org-code-graph import org-code-graph-corpus.tgz       # installs the graph + writes org-code-graph.yaml
 org-code-graph overlap "score device health against a threshold"
 org-code-graph search "publish telemetry frames to kafka with batching"
@@ -296,7 +296,7 @@ Environment overrides:
 > **Store format:** the default is a Relate *directory* store, which lets read-only CLI commands (`search`, `overlap`,
 > `status`) run while `serve`/`watch` hold the writer. A single-file `.rl` path also works but locks out every other
 > process while open. To see one on disk, look at [`examples/demo-graph/graph/`](examples/demo-graph/) (toy) or
-> unpack the [`corpus-v1`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v1) archive (`graph/`).
+> unpack the [`corpus-v3`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v3) archive (`graph/`).
 
 ## CLI
 
@@ -538,7 +538,7 @@ src/org_code_graph/
 └── mcp/render.py          # terse text rendering of tool results
 tests/                     # one suite per phase + temp multi-branch git repo fixture
 scripts/make_demo.py       # demo organization generator
-examples/demo-graph/       # committed toy Relate store (the real one is the corpus-v1 release)
+examples/demo-graph/       # committed toy Relate store (the real one is the corpus-v3 release)
 scripts/benchmark_tokens.py  # tokens + retrieval quality on your indexed org
 install.sh                 # macOS/Linux installer
 ```
