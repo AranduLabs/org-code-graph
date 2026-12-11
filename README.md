@@ -151,11 +151,11 @@ org-code-graph overlap "retry a payment that failed"  # Alice's unmerged retry_f
 org-code-graph viz wip                                # browser: all work in progress across the org
 ```
 
-**B. ~5 minutes: the real corpus, pre-indexed** (31 repos on GitHub + GitLab, 534 MB download; import ≈ 10 s, `sync` ≈ 2 min).
+**B. ~5 minutes: the real corpus, pre-indexed** (31 repos on GitHub + GitLab, 534 MB download; import ≈ 10 s, `sync` ≈ 2 min). The archive is built with the current parser (index version 5), so it matches the benchmarks in [`bench/`](bench/) exactly.
 
 ```bash
 mkdir corpus && cd corpus
-curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v1/org-code-graph-corpus.tgz
+curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v2/org-code-graph-corpus.tgz
 org-code-graph import org-code-graph-corpus.tgz       # installs the graph + writes org-code-graph.yaml
 org-code-graph overlap "score device health against a threshold"
 org-code-graph search "publish telemetry frames to kafka with batching"
