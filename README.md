@@ -1,13 +1,32 @@
 # org-code-graph
 
-**Multi-repo, multi-branch code intelligence for developers (CLI) and AI coding agents (MCP), built on [Relate](https://relatedb.ai/).**
+**The tool that catches two engineers building the same feature on different branches, in different repos, before anyone wastes a week.** Multi-repo, multi-branch code intelligence for developers (CLI) and AI coding agents (MCP), built on [Relate](https://relatedb.ai/).
 
-org-code-graph mirrors every repository of your GitHub orgs / GitLab groups, indexes **all active branches** (not just `main`),
-extracts functions, classes and methods with signatures and docstrings (Universal Ctags) and what each one calls
-(tree-sitter), embeds them locally
-(fastembed, `BAAI/bge-small-en-v1.5`) and stores graph + vector + full-text indexes in a local Relate store.
+Marta pushes `DeviceHealthScoringPolicy` on `feature/fleet-alerts` of `control-api`. The next day Lucas starts the
+same policy, same class name, in `device-simulator` — a repo Marta has never cloned. Nobody notices until code
+review. Her AI agent doesn't notice either: it sees one repo, one checked-out branch, and would happily write a
+third copy. `grep`, ctags and every provider code search are just as blind — they only index the default branch.
 
-A map and a compass for an ocean of code, for the developer and for the coding agent:
+`org-code-graph overlap "score device health against a threshold"` answers in ~2 s:
+
+```text
+0.913  DeviceHealthScoringPolicy.applies  · control-api   branch feature/fleet-alerts    new · Marta Iglesias
+0.913  DeviceHealthScoringPolicy.applies  · device-simulator  branch feature/fleet-scenarios  new · Lucas Bergmann
+```
+
+Three things have to be true for that answer to exist, and each is only practical because Relate is an **embedded**
+database: you must index **all active branches** of **every repo** (108 of them in the demo corpus — no server, no
+per-branch cost, one local directory), you must make branch-only work reachable from a graph (not a full-text dump),
+and one query must mix vector search with graph traversal to say *"similar, but not on `main`"*. That chain —
+social collision → all-branches index → embedded graph — is the project.
+
+And the graph keeps paying after the catch: review diffs as **symbols instead of lines** (`review`), spot
+consolidation candidates across repos (`duplicates --cross-repo`: one config loader copied into 30 repos), trace
+which front-end hooks in *other* repos call a backend route (`endpoints`), and let agents read one symbol's source
+and call tree instead of whole files (`get_symbol_source`, `trace_calls`) — measured at **52% fewer tokens and ~2×
+faster** for real Claude Code runs.
+
+The five questions it answers:
 
 1. **"Does this already exist somewhere?"** → `find_similar_implementations` / `org-code-graph search`
 2. **"Is a colleague already building this on another branch?"** → `check_branch_overlap` / `org-code-graph overlap`
@@ -23,10 +42,9 @@ and helps agents understand code without reading whole files: one symbol's sourc
 tree, what it uses and who uses it (`trace_calls`). Measure the savings on your own org with
 [`scripts/benchmark_tokens.py`](#measuring-the-savings).
 
-**Who it's for:** engineers in organizations with many repositories and long-lived feature branches, and the AI
-coding agents working next to them. Today both only see the one repository they have open, at the branch that is
-checked out. So two people build the same feature in two services, nobody notices until review (or production),
-and the agent writes a third copy after spending tens of thousands of tokens reading whole files.
+**Who it's for:** Marta and Lucas — engineers in organizations with many repositories and long-lived feature branches —
+and the AI coding agents working next to them. Today both only see the one repository they have open, at the branch
+that is checked out.
 
 ## At a glance
 
@@ -57,6 +75,31 @@ search, which only see the default branch. Answered in ~2 s.
 
 Sources and caveats: [`bench/AGENT_AB.md`](bench/AGENT_AB.md) (agent runs), [`bench/TOKENS_corpus.md`](bench/TOKENS_corpus.md) (token benchmark) and
 [`bench/RESULTS.md`](bench/RESULTS.md) (gold-labelled retrieval vs baselines; read it for the limitations).
+
+## We tested ourselves against two real competitors — here's where we honestly lose
+
+We benchmarked org-code-graph on the same corpus against **ripgrep**, **git+ctags**, both combined, and two
+shipping competitors: [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp) (BM25 search) and
+[graphify](https://github.com/Graphify-Labs/graphify) (AST knowledge graph). Full protocol and raw numbers:
+[`bench/RESULTS.md`](bench/RESULTS.md) — planted gold labels, identical top-k rules, everything reproducible
+(`OcgBenchCORPUS=… python bench/runner.py`).
+
+| query type | us | them |
+|---|---|---|
+| behavioral / cross-language / cross-repo intent ("does this already exist, by what it does") | **wins** | blind (rg, ctags, CBM ≈ 0) |
+| "is a colleague building this on another branch?" | **only contender** (F1 0.31; every baseline 0 by construction — they never index branches) |
+| **by-name lookup** ("the `kafka_publisher` function") | **loses** | graphify's deterministic AST match (MRR 0.372 vs our 0.256; faster, more precise) |
+
+**What we do with that loss:** we say when to use the other tool — if you know the identifier, a deterministic
+graph is better than embeddings, and graphify's exact-name-first ranking is next on our steal list as a pre-filter
+over our vector results. We also found and fixed the failure mode in our own defaults along the way (an overlap
+score floor of 0.8 admits ~1.5 false pairs per nonsense query; 0.85 eliminates them at no recall cost).
+
+**Where we're starting from:** this is two developers, evenings and weekends, one week. At parity-or-better with
+two purpose-built competitors already, and the branch-awareness moat is architectural — nobody who indexes a
+checked-out tree can cross it. Given a couple of months to really learn Relate — richer query plans, better
+embedding models per language, the exact-name pre-filter, incremental re-embedding — we intend to beat every
+contender in that table on every row, and we'll publish the benchmarks that prove it.
 
 ## Try it (judges: start here)
 
