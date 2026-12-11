@@ -343,3 +343,53 @@ def test_cli_calls(workspace):
     assert out["direction"] == "callees" and {c["name"] for c in out["root"]["callees"]} >= {"helper", "run"}
     assert runner.invoke(cli, ["calls", "-c", str(workspace)]).exit_code == 2
     assert runner.invoke(cli, ["calls", "bogus-id", "-c", str(workspace)]).exit_code == 1
+
+
+def test_trace_calls_on_store_without_call_edges(app):
+    # a store indexed before v6 has Symbol.calls but no CALLS edges or CallName nodes: the fallback resolves
+    sid = _id(app, "src/app/core.py", "Service.run")
+    before = _names(app.trace_calls(sid)["root"]["callees"])
+    app.db.query("MATCH (:Symbol)-[t:CALLS]->(:CallName) DELETE t")
+    app.db.query("MATCH (c:CallName) DELETE c")
+    assert _names(app.trace_calls(sid)["root"]["callees"]) == before != []
+    # sync backfills the edges, so an incrementally synced old store is never half edge-based
+    assert queries.backfill_call_edges(app.db) > 0
+    assert queries.backfill_call_edges(app.db) == 0
+    assert _names(app.trace_calls(sid)["root"]["callees"]) == before
+
+
+def test_endpoint_aliases_match_in_both_directions(app):
+    # backend exposes /courses/{}, the frontend calls it behind a base URL; the single ALIASES edge per pair
+    # (smaller key -> larger key) must be found from either side
+    helper, save = _id(app, "src/app/store.py", "helper"), _id(app, "src/app/store.py", "save")
+    for exp, con in (("GET /courses/{}", "GET /api/v1/courses/{}"), ("GET /api/orders/{}", "GET /orders/{}")):
+        for sid, key, rel in ((helper, exp, "EXPOSES"), (save, con, "CONSUMES")):
+            method, path = key.split(" ")
+            app.db.query(f"MATCH (s:Symbol {{id:$s}}) MERGE (e:Endpoint {{key:$k}}) SET e.method=$m, e.path=$p "
+                         f"MERGE (s)-[:{rel}]->(e)", {"s": sid, "k": key, "m": method, "p": path})
+    assert queries.materialize_endpoint_aliases(app.db) >= 2
+    for exp, con in (("GET /courses/{}", "GET /api/v1/courses/{}"), ("GET /api/orders/{}", "GET /orders/{}")):
+        consumers = queries.matching_endpoints(app.db, [exp], "CONSUMES")
+        assert [(r["endpoint_key"], r["qualified_name"], r["fuzzy"]) for r in consumers] == [(con, "save", True)]
+        exposers = queries.matching_endpoints(app.db, [con], "EXPOSES")
+        assert [(r["endpoint_key"], r["qualified_name"]) for r in exposers] == [(exp, "helper")]
+
+
+def test_callers_skip_a_caller_that_is_its_own_files_definition(tmp_path):
+    # wrapper.save calls save(): its own file defines `save` (itself), so the call does not resolve to store.save
+    repo = TempRepo(tmp_path / "repos" / "kv")
+    repo.commit({"kv/store.py": "def save(v):\n    return v\n",
+                 "kv/wrapper.py": "from kv import store\n\n\ndef save(v):\n    return store.save(v)\n",
+                 "kv/api.py": "from kv.store import save\n\n\ndef put(v):\n    return save(v)\n"}, "init")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"database: {{path: data/graph}}\ncache_dir: data/cache\nembeddings: {{backend: hash}}\n"
+                   f"sources:\n  - provider: local\n    repos: [{repo.url}]\n")
+    assert runner.invoke(cli, ["sync", "-c", str(cfg)]).exit_code == 0
+    a = open_app(load_config(cfg))
+    try:
+        sid = queries.find_symbol_id(a.db, "kv", "kv/store.py", "save")
+        callers = a.trace_calls(sid, direction="callers")["root"]["callers"]
+        # put is the only caller; the call is ambiguous between the branch's two `save` definitions
+        assert [(c["qualified_name"], c.get("ambiguous")) for c in callers] == [("put", 2)]
+    finally:
+        a.close()

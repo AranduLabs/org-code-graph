@@ -100,21 +100,35 @@ def prune_orphans(tx: Tx) -> dict[str, int]:
     blobs = tx.run("MATCH (f:FileBlob) WHERE NOT EXISTS { MATCH (:Branch)-[:CONTAINS_FILE]->(f) } "
                    "DETACH DELETE f RETURN count(*) AS n")
     tx.run("MATCH (e:Endpoint) WHERE NOT EXISTS { MATCH (e)<-[:EXPOSES|CONSUMES]-(:Symbol) } DELETE e")
+    tx.run("MATCH (cn:CallName) WHERE NOT EXISTS { MATCH (:Symbol)-[:CALLS]->(cn) } DELETE cn")
     return {"symbols": syms[0]["n"] if syms else 0, "blobs": blobs[0]["n"] if blobs else 0}
 
 
 # -- blobs / symbols ---------------------------------------------------------------
 def existing_blob_shas(db: GraphDB, shas: Iterable[str]) -> set[str]:
-    found: set[str] = set()
-    shas = list(set(shas))
+    """Backward-compatible subset view of :func:`blob_sha_exists`."""
+    return {sha for sha, exists in blob_sha_exists(db, shas).items() if exists}
+
+
+def blob_sha_exists(db: GraphDB, shas: Iterable[str]) -> dict[str, bool]:
+    """Per-sha existence decision for every requested blob, in one round trip per chunk:
+    the database reports what it has instead of Python diffing fetched sets."""
+    out: dict[str, bool] = {}
+    shas = list(dict.fromkeys(shas))
     for chunk in _chunks(shas, 5000):
-        rows = db.query("UNWIND $shas AS s MATCH (f:FileBlob {sha:s}) RETURN f.sha AS sha", {"shas": chunk})
-        found.update(r["sha"] for r in rows)
-    return found
+        rows = db.query("UNWIND $shas AS sha OPTIONAL MATCH (f:FileBlob {sha:sha}) "
+                        "RETURN sha, f IS NOT NULL AS exists", {"shas": chunk})
+        for r in rows:
+            out[r["sha"]] = bool(r["exists"])
+    return out
 
 
 def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]], replace: bool = False) -> int:
     """blobs: [{sha, language, symbols: [{id, name, kind, ..., embedding, parent_id?}]}].
+
+    Also materializes ``(:Symbol)-[:CALLS]->(:CallName {name})`` for every call slot: call names stay
+    name-level (symbols are shared by blob across branches, so symbol-to-symbol CALLS edges would be
+    wrong for some branch), and the per-branch resolution happens as a Cypher join at query time.
 
     ``replace`` first deletes every Symbol the blobs defined before (re-index). Returns the number of symbols written.
     """
@@ -152,6 +166,14 @@ def upsert_blobs(tx: Tx, blobs: list[dict[str, Any]], replace: bool = False) -> 
             tx.run("UNWIND $rows AS r MATCH (s:Symbol {id:r.id}) "
                    "MERGE (e:Endpoint {key:r.key}) SET e.method = r.method, e.path = r.path "
                    f"MERGE (s)-[:{label}]->(e)", {"rows": chunk})
+    call_rows = []
+    for b in blobs:
+        for s in b.get("symbols", []):
+            for n in s.get("calls") or []:
+                call_rows.append({"id": s["id"], "name": n})
+    for chunk in _chunks(call_rows, 1000):
+        tx.run("UNWIND $rows AS r MATCH (s:Symbol {id:r.id}) "
+               "MERGE (cn:CallName {name:r.name}) MERGE (s)-[:CALLS]->(cn)", {"rows": chunk})
     return len(syms)
 
 
@@ -362,11 +384,15 @@ def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None, max_fi
             f["symbols"] = counts.get(f.pop("sha"), 0)
     else:
         by_sha: dict[str, list[dict[str, Any]]] = {}
-        top_only = "" if detail == "full" else "WHERE s.scope IS NULL OR s.scope = '' "
+        top_only = "" if detail == "full" else "WHERE NOT EXISTS { MATCH (s)-[:CHILD_OF]->() } "
         for chunk in _chunks(shas, 2000):
+            # the enclosing-symbol join happens in the database (CHILD_OF edge, not name matching);
+            # Python only slots each symbol under the parent the graph reports
             for r in db.query("UNWIND $shas AS sha MATCH (:FileBlob {sha:sha})-[:DEFINES]->(s:Symbol) "
-                              f"{top_only}RETURN sha, s.name AS name, s.kind AS kind, s.signature AS signature, "
-                              "s.start_line AS line, s.scope AS scope", {"shas": chunk}):
+                              f"{top_only}"
+                              "OPTIONAL MATCH (s)-[:CHILD_OF]->(p:Symbol) "
+                              "RETURN sha, s.id AS id, s.name AS name, s.kind AS kind, s.signature AS signature, "
+                              "s.start_line AS line, s.scope AS scope, p.id AS parent_id", {"shas": chunk}):
                 by_sha.setdefault(r.pop("sha"), []).append(r)
         for f in files:
             f["symbols"] = _nest(sorted(by_sha.get(f.pop("sha"), []), key=lambda s: s.get("line") or 0))
@@ -378,18 +404,17 @@ def get_repo_structure(db: GraphDB, repo: str, branch: str | None = None, max_fi
 
 
 def _nest(symbols: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Attach symbols to their enclosing symbol (``members``) by qualified name; drop ``scope``."""
-    by_qual: dict[str, dict[str, Any]] = {}
+    """Slot each symbol under the enclosing symbol the graph reports (``parent_id`` from its CHILD_OF
+    edge). The join happened in Cypher; Python only places the rows."""
+    by_id: dict[str, dict[str, Any]] = {s["id"]: s for s in symbols}
     roots: list[dict[str, Any]] = []
     for s in symbols:
-        scope = s.pop("scope", None) or ""
-        qual = f"{scope}.{s['name']}" if scope else s["name"]
-        parent = by_qual.get(scope) if scope else None
-        if parent is not None:
+        parent = by_id.get(s.get("parent_id") or "")
+        if parent is not None and parent is not s:
             parent.setdefault("members", []).append(s)
         else:
             roots.append(s)
-        by_qual.setdefault(qual, s)
+        s.pop("parent_id", None), s.pop("id", None), s.pop("scope", None)
     return roots
 
 
@@ -438,10 +463,106 @@ def find_symbol_id(db: GraphDB, repo: str, path: str, name: str, branch: str | N
     return rows[0]["id"] if rows else None
 
 
+def backfill_call_edges(db: GraphDB) -> int:
+    """Write ``(:Symbol)-[:CALLS]->(:CallName)`` for symbols indexed before v6 (they have ``calls`` but no
+    edges). Without it an incrementally synced old store is mixed, and the edge-based call queries would
+    silently skip every old symbol. Returns the number of symbols backfilled (0 once the store is current)."""
+    ids = [r["id"] for r in db.query("MATCH (s:Symbol) WHERE size(coalesce(s.calls, [])) > 0 "
+                                     "AND NOT EXISTS { MATCH (s)-[:CALLS]->(:CallName) } RETURN s.id AS id")]
+    for chunk in _chunks(ids, 1000):
+        db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) UNWIND s.calls AS n "
+                 "MERGE (cn:CallName {name:n}) MERGE (s)-[:CALLS]->(cn)", {"ids": chunk})
+    return len(ids)
+
+
+# -- similarity (SIMILAR_TO edges, materialized at sync time) ------------------------------
+# Written once per symbol by the sync engine (engine._materialize_similarity): per-symbol top-k vector
+# neighbors above the store floor, scored by Relate's vector index search. Every consumer (duplicates,
+# review) is then an undirected traversal - no embedding ever leaves the graph.
+SIMILARITY_STORE_MIN_SCORE = 0.85  # floor written at sync; queries may filter higher
+SIMILARITY_NEIGHBORS = 8  # per-symbol edges: near-identical families do not explode into k^2 edges
+
+
+def similarity_search_pairs(db: GraphDB, rows: list[dict[str, Any]], min_score: float = SIMILARITY_STORE_MIN_SCORE,
+                            neighbors: int = SIMILARITY_NEIGHBORS) -> list[dict[str, Any]]:
+    """For each ``{id, v}`` row, its most similar symbols: ``{src, dst, score}`` above ``min_score``.
+
+    One query per chunk; the cosine scoring happens inside Relate's vector index search (``CALL {}``
+    runs one search per row - the same search ``check_branch_overlap`` runs once per call).
+    """
+    if not rows:
+        return []
+    q = ("UNWIND $rows AS row "
+         "CALL { WITH row "
+         "  MATCH (s:Symbol) SEARCH s IN (VECTOR INDEX symbol_embedding FOR row.v LIMIT $k) SCORE AS score "
+         "  WITH row, s, score WHERE score >= $min AND s.id <> row.id "
+         "  RETURN s.id AS dst, score ORDER BY score DESC LIMIT $n "
+         "} "
+         "RETURN row.id AS src, dst, score")
+    out: list[dict[str, Any]] = []
+    for chunk in _chunks(rows, 128):
+        for r in db.query(q, {"rows": chunk, "k": max(neighbors * 16, 64), "min": min_score, "n": neighbors}):
+            out.append({"src": r["src"], "dst": r["dst"], "score": round(float(r["score"]), 4)})
+    return out
+
+
+def write_similarity_pairs(db: GraphDB, pairs: list[dict[str, Any]], done_ids: Iterable[str] = ()) -> None:
+    """Store ``{src, dst, score}`` pairs as one directed SIMILAR_TO edge (queried undirected); mark the
+    ``src`` symbols done so incremental syncs never recompute them."""
+    for chunk in _chunks(pairs, 2000):
+        db.query("UNWIND $rows AS r MATCH (a:Symbol {id:r.src}), (b:Symbol {id:r.dst}) "
+                 "MERGE (a)-[t:SIMILAR_TO]->(b) ON CREATE SET t.score = r.score", {"rows": chunk})
+    for chunk in _chunks(list(done_ids), 2000):
+        db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) SET s.sim_done = true", {"ids": chunk})
+
+
+def has_similarity_edges(db: GraphDB) -> bool:
+    return db.query("MATCH (:Symbol)-[:SIMILAR_TO]->() RETURN count(*) AS n")[0]["n"] > 0
+
+
+def similarity_done(db: GraphDB, ids: Iterable[str]) -> set[str]:
+    """The given symbols whose own SIMILAR_TO search ran at sync (``sim_done``): only their edges are complete."""
+    out: set[str] = set()
+    for chunk in _chunks(sorted(set(ids)), 1000):
+        out.update(r["id"] for r in db.query("UNWIND $ids AS i MATCH (s:Symbol {id:i}) WHERE s.sim_done = true "
+                                             "RETURN s.id AS id", {"ids": chunk}))
+    return out
+
+
+def similar_pairs(db: GraphDB, ids: Iterable[str], min_score: float) -> list[dict[str, Any]]:
+    """Undirected traversal over SIMILAR_TO: every above-threshold pair involving the given symbols."""
+    out: list[dict[str, Any]] = []
+    for chunk in _chunks(sorted(set(ids)), 1000):
+        rows = db.query("UNWIND $ids AS sid MATCH (s:Symbol {id:sid})-[t:SIMILAR_TO]-(m:Symbol) "
+                        "WHERE t.score >= $ms RETURN sid, m.id AS mid, t.score AS score",
+                        {"ids": chunk, "ms": min_score})
+        out.extend({"src": r["sid"], "dst": r["mid"], "score": round(float(r["score"]), 4)} for r in rows)
+    return out
+
+
+def similar_matches(db: GraphDB, ids: Iterable[str], min_score: float) -> list[dict[str, Any]]:
+    """Default-branch matches of the given (indexed) symbols through their SIMILAR_TO edges, joined
+    through the graph to repo/path: the traversal counterpart of ``find_similar_implementations`` for
+    symbols that are already in the store."""
+    out: list[dict[str, Any]] = []
+    for chunk in _chunks(sorted(set(ids)), 500):
+        rows = db.query(
+            "UNWIND $ids AS sid MATCH (s:Symbol {id:sid})-[t:SIMILAR_TO]-(m:Symbol) "
+            "WHERE t.score >= $ms "
+            "MATCH (f:FileBlob)-[:DEFINES]->(m) "
+            "MATCH (r:Repository)-[:HAS_BRANCH]->(b:Branch {is_default:true})-[c:CONTAINS_FILE]->(f) "
+            "RETURN sid, round(t.score, 4) AS score, m.id AS id, m.qualified_name AS qualified_name, "
+            "m.kind AS kind, m.signature AS signature, m.start_line AS start_line, "
+            "r.full_name AS repo, c.path AS path", {"ids": chunk, "ms": min_score})
+        out.extend(rows)
+    return out
+
+
 # -- call graph (resolved at query time) -------------------------------------------------
-# Symbols are shared by blob across branches and repositories, so CALLS edges cannot be materialized:
-# each Symbol stores the plain names it calls (``calls``) and they are resolved against the definitions
-# of one branch when asked.
+# Symbols are shared by blob across branches and repositories, so symbol-to-symbol CALLS edges cannot
+# be materialized. The graph holds what *is* branch-independent - (:Symbol)-[:CALLS]->(:CallName {name})
+# written at sync time - and every hop resolves names against one branch's definitions as a Cypher join
+# (the symbol_name index), so a call tree never expands in Python.
 CALL_DIRECTIONS = ("callees", "callers", "both")
 MAX_CALL_DEPTH = 3
 MAX_CANDIDATES = 5
@@ -467,7 +588,11 @@ def branch_symbol(db: GraphDB, branch_id: str, symbol_id: str) -> dict[str, Any]
 
 
 def branch_definitions(db: GraphDB, branch_id: str, names: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
-    """Callable symbols of a branch whose plain name is in ``names``, grouped by name."""
+    """Callable symbols of a branch whose plain name is in ``names``, grouped by name.
+
+    Matched from the branch's files with a plain ``RETURN`` (the shape Relate runs fast): starting from the
+    name would expand every definition of a common name (`__init__`, `get`) across the whole corpus, and
+    grouping/ordering inside Cypher made the same match much slower on the 103k-symbol corpus."""
     names = sorted(set(names))
     out: dict[str, list[dict[str, Any]]] = {}
     for chunk in _chunks(names, 1000):
@@ -481,15 +606,94 @@ def branch_definitions(db: GraphDB, branch_id: str, names: Iterable[str]) -> dic
 
 
 def branch_callers(db: GraphDB, branch_id: str, names: Iterable[str]) -> list[dict[str, Any]]:
-    """Symbols of a branch that call any of ``names``; ``hits`` lists which."""
+    """Symbols of a branch that call any of ``names``; ``hits`` lists which. Callers are found through
+    the :CALLS: edges to :CallName: nodes when the graph has them (index-indexed before v6: property
+    scan fallback); grouping and hit collection happen in the database."""
     names = sorted(set(names))
     if not names:
         return []
-    rows = db.query("MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s:Symbol) "
-                    "WHERE any(n IN $names WHERE n IN s.calls) "
-                    f"RETURN {_NODE_RETURN}, [n IN s.calls WHERE n IN $names] AS hits",
-                    {"b": branch_id, "names": names})
-    return _dedupe_rows(rows)
+    has_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
+    merged: dict[str, dict[str, Any]] = {}
+    for chunk in _chunks(names, 1000):
+        if has_edges:
+            q = ("UNWIND $names AS n MATCH (cn:CallName {name:n})<-[:CALLS]-(s:Symbol) "
+                 "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
+                 "WITH s.id AS sid, s, min(c.path) AS path, collect(DISTINCT n) AS h "
+                 "RETURN sid AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
+                 "s.start_line AS start_line, s.end_line AS end_line, s.calls AS calls, path, h AS hits")
+        else:
+            q = ("UNWIND $names AS n MATCH (s:Symbol) WHERE n IN s.calls "
+                 "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(s) "
+                 "WITH s.id AS sid, s, min(c.path) AS path, collect(DISTINCT n) AS h "
+                 "RETURN sid AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
+                 "s.start_line AS start_line, s.end_line AS end_line, s.calls AS calls, path, h AS hits")
+        for r in db.query(q, {"b": branch_id, "names": chunk, "nc": list(_NOT_CALLABLE)}):
+            prev = merged.setdefault(r["id"], r)
+            if prev is not r:
+                prev["hits"] = sorted(set(prev["hits"]) | set(r["hits"]))
+    return list(merged.values())
+
+
+def branch_callee_candidates(db: GraphDB, branch_id: str, ids: Iterable[str],
+                            has_call_edges: bool | None = None) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """Per frontier symbol, per called name, the branch's definitions of that name — two Cypher queries
+    per hop (called names through the CALLS edges, then the branch's definitions of them). Returns ``{symbol_id: {name: [candidate, ...]}}``;
+    names with no definition on the branch are absent (the caller lists them as external)."""
+    # the called names are read from Symbol.calls (the CALLS edges are written from exactly that list):
+    # following outgoing CALLS edges from a symbol costs ~140 ms a lookup in Relate on the 103k-symbol
+    # corpus, the property read well under 1 ms. The edges still serve the caller direction, where the
+    # traversal starts from the CallName node and is fast.
+    q = "UNWIND $ids AS rid MATCH (s:Symbol {id: rid}) RETURN rid, s.calls AS names"
+    called: dict[str, list[str]] = {}
+    for chunk in _chunks(list(ids), 500):
+        for r in db.query(q, {"ids": chunk}):
+            called[r["rid"]] = r["names"] or []
+    # the definitions are matched from the branch's files (branch_definitions), not from the name across the
+    # whole corpus: a common name (`__init__`, `get`) has thousands of definitions, almost none on this branch
+    defs = branch_definitions(db, branch_id, {n for names in called.values() for n in names})
+    return {rid: {n: defs[n] for n in names if n in defs} for rid, names in called.items()}
+
+
+def branch_caller_candidates(db: GraphDB, branch_id: str, rows: list[dict[str, Any]],
+                             has_call_edges: bool | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Per frontier symbol ``{id, name}``, the branch's symbols that call its name and whose call may
+    resolve to it (the caller's file does not define a different symbol with that name) — the caller
+    hop as one Cypher query. Returns ``{symbol_id: [caller, ...]}`` with each caller carrying ``hits``."""
+    if not rows:
+        return {}
+    if has_call_edges is None:
+        has_call_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
+    match = ("MATCH (caller:Symbol)-[:CALLS]->(cn:CallName {name: row.name}) " if has_call_edges else
+             "MATCH (caller:Symbol) WHERE row.name IN caller.calls ")
+    # ndefs: the branch's callable definitions of the name, once per frontier row (not per caller).
+    # local_ids: callable definitions with that name in the caller's own file - the call resolves there.
+    # The blob and its definitions are matched in two clauses: in one pattern Cypher would not reuse the
+    # caller's own DEFINES relationship, so a caller that is itself the only local definition was missed.
+    q = ("UNWIND $rows AS row "
+         "CALL { WITH row "
+         "  MATCH (:Branch {id:$b})-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(d:Symbol {name: row.name}) "
+         "  WHERE NOT d.kind IN $nc RETURN count(DISTINCT d.id) AS ndefs } " + match +
+         "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(caller) "
+         # no kind filter on the caller: a Rust `impl` block cannot be called but does call (main lists it);
+         # _NOT_CALLABLE only applies to the definitions a call may resolve to
+         "WITH row, ndefs, caller, min(c.path) AS path "
+         "OPTIONAL MATCH (caller)<-[:DEFINES]-(fb:FileBlob) "
+         "OPTIONAL MATCH (fb)-[:DEFINES]->(loc:Symbol {name: row.name}) WHERE NOT loc.kind IN $nc "
+         "WITH row, ndefs, caller, path, collect(DISTINCT loc.id) AS local_ids "
+         "WHERE size(local_ids) = 0 OR row.id IN local_ids "
+         "RETURN row.id AS rid, row.name AS name, ndefs, "
+         "collect({id: caller.id, name: caller.name, qualified_name: caller.qualified_name, kind: caller.kind, "
+         "path: path, start_line: caller.start_line, end_line: caller.end_line, calls: caller.calls, "
+         "nlocal: size(local_ids)}) AS callers")
+    out: dict[str, list[dict[str, Any]]] = {}
+    for chunk in _chunks(rows, 200):
+        for r in db.query(q, {"rows": chunk, "b": branch_id, "nc": list(_NOT_CALLABLE)}):
+            for caller in r["callers"]:
+                caller["hits"] = [r["name"]]
+                # same as _resolve: the same file's definitions when it has any, else the branch's
+                caller["ambiguous"] = caller.pop("nlocal") or r["ndefs"]
+            out.setdefault(r["rid"], []).extend(r["callers"])
+    return out
 
 
 def _node(row: dict[str, Any]) -> dict[str, Any]:
@@ -539,17 +743,27 @@ def trace_calls(db: GraphDB, symbol_id: str, branch_id: str, direction: str = "c
         state["count"] += 1
         return child
 
+    has_call_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
+
     if direction in ("callees", "both"):
         seen = {root["id"]}
         frontier = [(root, root_row.get("calls") or [])]
         for _ in range(depth):
-            defs = branch_definitions(db, branch_id, {n for _, calls in frontier for n in calls})
+            # one Cypher query per hop: every frontier symbol's called names resolved against the
+            # branch's definitions (same file first is preserved by the query's ordering)
+            per_symbol = branch_callee_candidates(db, branch_id, [n["id"] for n, _ in frontier],
+                                                  has_call_edges=has_call_edges)
             nxt = []
             for node, calls in frontier:
                 node["callees"], external = [], []
+                by_name = per_symbol.get(node["id"], {})
                 for name in calls:
-                    cands = _resolve(name, node["path"], defs)
-                    if not cands:
+                    cands = by_name.get(name, [])
+                    if cands:
+                        # same-file definitions win when they exist (the call resolves locally)
+                        local = [d for d in cands if d["path"] == node["path"]]
+                        cands = local or cands
+                    else:
                         external.append(name)
                         continue
                     extra = {"ambiguous": len(cands)} if len(cands) > 1 else {}
@@ -567,19 +781,17 @@ def trace_calls(db: GraphDB, symbol_id: str, branch_id: str, direction: str = "c
         seen = {root["id"]}
         frontier = [root]
         for _ in range(depth):
-            names = {n["name"] for n in frontier}
-            rows = branch_callers(db, branch_id, names)
-            defs = branch_definitions(db, branch_id, names)
+            # one Cypher query per hop: callers of every frontier name whose call may resolve to it
+            per_symbol = branch_caller_candidates(db, branch_id,
+                                                   [{"id": n["id"], "name": n["name"]} for n in frontier],
+                                                   has_call_edges=has_call_edges)
             nxt = []
             for node in frontier:
                 node["callers"] = []
-                for row in rows:
+                for row in per_symbol.get(node["id"], []):
                     if node["name"] not in row["hits"]:
                         continue
-                    cands = _resolve(node["name"], row["path"], defs)
-                    if node["id"] not in {c["id"] for c in cands}:
-                        continue  # the caller's file defines its own symbol with that name
-                    extra = {"ambiguous": len(cands)} if len(cands) > 1 else {}
+                    extra = {"ambiguous": row["ambiguous"]} if row.get("ambiguous") and row["ambiguous"] > 1 else {}
                     child = add_child(node["callers"], row, seen, extra)
                     if child is not None:
                         nxt.append(child)
@@ -662,6 +874,7 @@ def default_branch_symbols(db: GraphDB, repo: str | None = None, kinds: Iterable
         "RETURN s.id AS id, s.name AS name, s.qualified_name AS qualified_name, s.kind AS kind, "
         "s.signature AS signature, s.start_line AS start_line, s.end_line AS end_line, "
         "coalesce(s.loc, s.end_line - s.start_line + 1) AS loc, s.body_hash AS body_hash, "
+        "s.sim_done AS sim_done, "
         f"s.shape_hash AS shape_hash, coalesce(s.language, f.language) AS language, r.full_name AS repo, "
         f"b.name AS branch, c.path AS path{emb}",
         {"repo": repo, "kinds": list(kinds), "min_loc": min_loc})
@@ -685,6 +898,121 @@ def endpoint_links(db: GraphDB, rel: str = "EXPOSES", default_only: bool = True)
             seen.add(k)
             out.append(r)
     return out
+
+
+# -- endpoint matching (keys_match expressed as the graph: ALIASES edges written at sync) ---------
+def materialize_endpoint_aliases(db: GraphDB) -> int:
+    """Write ``(:Endpoint)-[:ALIASES {fuzzy}]->(:Endpoint)`` between endpoints whose keys match
+    (``keys_match``: method compatibility + ``{}`` wildcards + base-URL suffixes). Computed once per
+    sync (~0.5 s for hundreds of endpoints); every later exposer/consumer join is then a traversal.
+    ``fuzzy`` marks strength-1 matches (segment suffix, client behind a base URL)."""
+    from org_code_graph.parsing.contracts import keys_match
+    db.query("MATCH ()-[t:ALIASES]->() DELETE t")  # rebuilt in full: keys rarely change, cost ~0.5 s
+    keys = [r["key"] for r in db.query("MATCH (e:Endpoint) RETURN e.key AS key ORDER BY key")]
+    pairs = []
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            strength = keys_match(a, b)
+            if strength:
+                pairs.append({"a": a, "b": b, "fuzzy": strength == 1})
+    for chunk in _chunks(pairs, 2000):
+        db.query("UNWIND $rows AS r MATCH (a:Endpoint {key:r.a}), (b:Endpoint {key:r.b}) "
+                 "MERGE (a)-[t:ALIASES]->(b) SET t.fuzzy = r.fuzzy", {"rows": chunk})
+    return len(pairs)
+
+
+def _key_rows(keys: Iterable[str]) -> list[dict[str, str]]:
+    out = []
+    for key in sorted(set(k for k in keys if k)):
+        method, _, path = key.partition(" ")
+        out.append({"key": key, "method": method, "path": path})
+    return out
+
+
+# paths_match in Cypher: same segment count with {} wildcards and one identical literal is an exact
+# match; a segment-suffix of the other (client behind a base URL) with one shared literal is fuzzy.
+_ENDPOINT_MATCH = ("WITH k, e, s, c, b, r, "
+                   "[x IN split(k.path, '/') WHERE x <> ''] AS sa, "
+                   "[x IN split(e.path, '/') WHERE x <> ''] AS sb "
+                   "WITH k, e, s, c, b, r, sa, sb, "
+                   "CASE WHEN size(sa) <= size(sb) THEN sa ELSE sb END AS sh, "
+                   "CASE WHEN size(sa) <= size(sb) THEN sb ELSE sa END AS sl "
+                   "WITH k, e, s, c, b, r, sa, sb, sh, sl, "
+                   "[i IN range(0, size(sh)-1) WHERE sh[i] = sl[size(sl)-size(sh)+i] AND sh[i] <> '{}'] AS lits, "
+                   "all(i IN range(0, size(sh)-1) WHERE sh[i] = sl[size(sl)-size(sh)+i] "
+                   "   OR sh[i] = '{}' OR sl[size(sl)-size(sh)+i] = '{}') AS seqok "
+                   "WHERE (k.method = e.method OR k.method = 'ANY' OR e.method = 'ANY') "
+                   "  AND ((size(sa) = size(sb) "
+                   "        AND all(i IN range(0, size(sa)-1) WHERE sa[i] = sb[i] OR sa[i] = '{}' OR sb[i] = '{}') "
+                   "        AND (any(i IN range(0, size(sa)-1) WHERE sa[i] = sb[i] AND sa[i] <> '{}') OR k.path = e.path)) "
+                   "    OR (size(sa) <> size(sb) AND size(lits) >= 1 AND seqok "
+                   "        AND size(sh) >= CASE WHEN size(lits) >= 2 THEN 1 ELSE 2 END)) "
+                   "WITH k, e, s, c, b, r, NOT (size(sa) = size(sb) "
+                   "     AND all(i IN range(0, size(sa)-1) WHERE sa[i] = sb[i] OR sa[i] = '{}' OR sb[i] = '{}') "
+                   "     AND (any(i IN range(0, size(sa)-1) WHERE sa[i] = sb[i] AND sa[i] <> '{}') OR k.path = e.path)) AS fuzzy ")
+
+
+def matching_endpoints(db: GraphDB, keys: Iterable[str], rel: str = "CONSUMES", default_only: bool = True,
+                       branch: tuple[str, str] | None = None) -> list[dict[str, Any]]:
+    """Symbols joined to the given endpoint ``keys`` through :EXPOSES: or :CONSUMES: edges.
+
+    Keys the graph already has match through their :ALIASES: edges (``keys_match`` materialized at
+    sync: method compatibility, ``{}`` wildcards, base-URL suffixes) plus the identical key itself -
+    both pure indexed traversals. Keys the graph does not have yet (a worktree's uncommitted routes,
+    a review's diff) match through the same predicate expressed in Cypher over ``e.method``/``e.path``
+    - small sets only, which is where per-pair segment lists are affordable. No Python cross-product
+    either way.
+
+    ``branch``: optional (repo_full_name, branch_name) whose links are included even when
+    ``default_only`` (a feature branch's own consumers, next to all default branches)."""
+    if rel not in ("EXPOSES", "CONSUMES"):
+        raise ValueError("rel must be EXPOSES or CONSUMES")
+    rows = _key_rows(keys)
+    if not rows:
+        return []
+    here, head = branch if branch else (None, None)
+    known = {r["key"] for r in db.query("UNWIND $keys AS k MATCH (e:Endpoint {key:k}) RETURN e.key AS key",
+                                        {"keys": [r["key"] for r in rows]})}
+    site_join = (f"MATCH (e:Endpoint)<-[:{rel}]-(s:Symbol) "
+                 "MATCH (s)<-[:DEFINES]-(:FileBlob)<-[c:CONTAINS_FILE]-(b:Branch)<-[:HAS_BRANCH]-(r:Repository) "
+                 "WHERE (NOT $default_only OR b.is_default "
+                 "       OR ($here IS NOT NULL AND r.full_name = $here AND b.name = $head)) ")
+    out: list[dict[str, Any]] = []
+
+    def run(q: str, chunk: list[dict[str, str]]) -> None:
+        for r in db.query(q, {"keys": chunk, "default_only": default_only, "here": here, "head": head}):
+            out.append(r)
+
+    if known:
+        known_rows = [r for r in rows if r["key"] in known]
+        # the identical key itself (exact match), then its ALIASES edges (fuzzy flag on the edge).
+        # One edge is stored per pair (smaller key -> larger key): traverse it undirected.
+        for head_q, fuzzy in (("MATCH (e:Endpoint {key:k.key})", False),
+                              ("MATCH (:Endpoint {key:k.key})-[al:ALIASES]-(e:Endpoint)", None)):
+            fuzzy_expr = "false" if fuzzy is False else "al.fuzzy"
+            q = ("UNWIND $keys AS k " + head_q + site_join +
+                 f"RETURN k.key AS key, e.key AS endpoint_key, {fuzzy_expr} AS fuzzy, s.id AS id, "
+                 "s.qualified_name AS qualified_name, s.kind AS kind, s.start_line AS start_line, "
+                 "s.end_line AS end_line, r.full_name AS repo, b.name AS branch, b.is_default AS is_default, "
+                 "c.path AS path")
+            for chunk in _chunks(known_rows, 200):
+                run(q, chunk)
+    unknown = [r for r in rows if r["key"] not in known]
+    if unknown:
+        q = ("UNWIND $keys AS k " + site_join + _ENDPOINT_MATCH +
+             "RETURN k.key AS key, e.key AS endpoint_key, s.id AS id, s.qualified_name AS qualified_name, "
+             "s.kind AS kind, s.start_line AS start_line, s.end_line AS end_line, "
+             "r.full_name AS repo, b.name AS branch, b.is_default AS is_default, c.path AS path, fuzzy")
+        for chunk in _chunks(unknown, 32):  # segment lists are built per (key, link) pair: keep chunks small
+            run(q, chunk)
+    seen: set[tuple] = set()
+    dedup: list[dict[str, Any]] = []
+    for r in out:
+        k = (r["key"], r["endpoint_key"], r["id"], r["repo"], r["branch"])
+        if k not in seen:
+            seen.add(k)
+            dedup.append(r)
+    return dedup
 
 
 def repositories(db: GraphDB) -> list[dict[str, Any]]:

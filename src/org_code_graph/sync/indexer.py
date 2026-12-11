@@ -21,7 +21,7 @@ from org_code_graph.parsing.embeddings import Embedder
 #   3: Symbol.calls (callee names extracted with tree-sitter)
 #   4: body-aware embeddings, Symbol.shape_hash / loc (clone detection), HTTP contracts (exposes/consumes, :Endpoint)
 #   5: C# methods ctags misses (multi-line attributed parameters) recovered with tree-sitter
-INDEX_VERSION = 5
+INDEX_VERSION = 6
 
 BODY_EXCERPT_CHARS = 700
 MIN_SHAPE_TOKENS = 25  # below this a "clone" is a trivial getter/one-liner: no shape_hash

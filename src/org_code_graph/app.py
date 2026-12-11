@@ -242,6 +242,9 @@ def index_outdated_message(version: int) -> str:
         missing.append("embeddings ignore function bodies; clone hashes and HTTP endpoints are missing")
     if version < 5:
         missing.append("C# methods with multi-line attributed parameters are missing")
+    if version < 6:
+        missing.append("CALLS edges to CallName nodes and SIMILAR_TO similarity edges are missing "
+                       "(duplicates similarity and call tracing fall back to slower paths)")
     detail = f" ({'; '.join(missing)})" if missing else ""
     return (f"the index was built with parser version {version} (current: {INDEX_VERSION}){detail}: "
             "run `org-code-graph sync --reindex`")

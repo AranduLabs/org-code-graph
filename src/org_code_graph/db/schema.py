@@ -17,6 +17,7 @@ _UNIQUE = [
     ("language_name", "ProgrammingLanguage", "name"),
     ("topic_name", "Topic", "name"),
     ("endpoint_key", "Endpoint", "key"),
+    ("callname_name", "CallName", "name"),
 ]
 
 
@@ -33,8 +34,10 @@ def schema_statements(dim: int = EMBEDDING_DIM) -> list[str]:
         f"CREATE FULLTEXT INDEX {FULLTEXT_INDEX} IF NOT EXISTS FOR (s:Symbol) "
         f"ON EACH [s.name, s.description]"
     )
-    # range index: call resolution looks symbols up by plain name (trace_calls)
+    # range index: call resolution looks symbols up by plain name (trace_calls); SIMILAR_TO edges are
+    # traversed from symbols by id (unique constraint) and filtered by score at query time
     stmts.append("CREATE INDEX symbol_name IF NOT EXISTS FOR (s:Symbol) ON (s.name)")
+    stmts.append("CREATE INDEX callname_name IF NOT EXISTS FOR (c:CallName) ON (c.name)")
     # clone detection (review_changes, find_consolidation_candidates) and overlap
     stmts.append("CREATE INDEX symbol_shape IF NOT EXISTS FOR (s:Symbol) ON (s.shape_hash)")
     stmts.append("CREATE INDEX symbol_body IF NOT EXISTS FOR (s:Symbol) ON (s.body_hash)")

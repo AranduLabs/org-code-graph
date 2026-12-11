@@ -51,23 +51,23 @@ def trace_endpoint(app: App, query: str | None = None, method: str | None = None
     for e in exposers:
         if wanted(e["key"]):
             by_key.setdefault(e["key"], {"key": e["key"], "exposed_by": [], "consumers": []})["exposed_by"].append(e)
-    consumers_by_key: dict[str, list[dict[str, Any]]] = {}
-    for c in consumers:
-        consumers_by_key.setdefault(c["key"], []).append(c)
     exposed_keys = {e["key"] for e in exposers}
+    # one Cypher query matches every exposed key against every consumed endpoint (method compatibility,
+    # {} wildcards, base-URL suffixes) over the EXPOSES/CONSUMES edges — the join is the database's
+    matched = queries.matching_endpoints(app.db, exposed_keys, "CONSUMES", default_only=not all_branches)
+    matched_consumers: dict[str, list[dict[str, Any]]] = {}
+    for row in matched:
+        matched_consumers.setdefault(row["key"], []).append(row)
     if unmatched:
-        served = {ck for ck in consumers_by_key if any(keys_match(ck, k) for k in exposed_keys)}
-        rows = [c for ck, group in consumers_by_key.items() if ck not in served and wanted(ck)
-                for c in group if in_repo(c)]
+        served = {row["endpoint_key"] for row in matched}  # consumer endpoint keys some exposer matches
+        rows = [c for c in consumers if c["key"] not in served and wanted(c["key"]) and in_repo(c)]
         return {"exposed_endpoints": len(exposed_keys), "count": len(rows),
                 "unmatched": [{**_site(c), "calls": c["key"]} for c in rows[:limit]],
                 **({"truncated": True} if len(rows) > limit else {})}
-    for ck, group in consumers_by_key.items():
-        for key, ep in by_key.items():
-            strength = keys_match(ck, key)
-            if strength:
-                ep["consumers"].extend({**_site(c), "calls": c["key"], **({"fuzzy": True} if strength == 1 else {})}
-                                       for c in group)
+    for key, ep in by_key.items():
+        for m in matched_consumers.get(key, []):
+            ep["consumers"].append({**_site(m), "calls": m["endpoint_key"],
+                                    **({"fuzzy": True} if m.get("fuzzy") else {})})
     rows = []
     for key, ep in sorted(by_key.items()):
         if repo and not (any(in_repo(e) for e in ep["exposed_by"]) or any(in_repo(c) for c in ep["consumers"])):
