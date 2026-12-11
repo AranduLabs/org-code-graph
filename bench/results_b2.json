@@ -1,14 +1,14 @@
 {
   "bench2": {
     "G": {
-      "tp": 5,
-      "fp": 14,
-      "fn": 8,
-      "precision": 0.263,
-      "recall": 0.385,
-      "f1": 0.312,
-      "false_positives_on_negatives": 15,
-      "avg_s": 5.47
+      "tp": 6,
+      "fp": 11,
+      "fn": 7,
+      "precision": 0.353,
+      "recall": 0.462,
+      "f1": 0.4,
+      "false_positives_on_negatives": 18,
+      "avg_s": 1.32
     },
     "B0": {
       "tp": 0,

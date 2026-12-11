@@ -224,8 +224,8 @@ def run_bench3(qs: dict, tools: dict) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", default=os.path.expanduser(
-        "~/Documents/brusmat/relate/sync-heliora/.org-code-graph/graph"))
+    # default: the store `org-code-graph import org-code-graph-corpus.tgz` (corpus-v3) creates in the cwd
+    ap.add_argument("--db", default=os.path.abspath(os.path.join(".org-code-graph", "graph")))
     ap.add_argument("--only", default=",".join(CONTENDERS))
     ap.add_argument("--bench", default="1,2,3")
     ap.add_argument("--json", default=None)

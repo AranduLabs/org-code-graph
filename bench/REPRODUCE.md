@@ -22,7 +22,17 @@ drifted config loaders, an oversized >512KB file, binary assets. See
 1. **Install org-code-graph** (see root README): `./install.sh` or
    `uv tool install --python 3.12 .`
 
-2. **Sync the corpus** — both orgs are public, so no tokens:
+2. **Get the indexed corpus.** Fastest, and what the reference numbers were measured on: import the
+   [corpus-v3](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v3) store and `sync`
+   (clones the git mirrors; nothing is re-parsed):
+
+   ```bash
+   mkdir corpus && cd corpus
+   curl -LO https://github.com/AranduLabs/org-code-graph/releases/download/corpus-v3/org-code-graph-corpus.tgz
+   org-code-graph import org-code-graph-corpus.tgz && org-code-graph sync   # ≈ 2 min
+   ```
+
+   Or sync it from scratch — both orgs are public, so no tokens:
 
    ```yaml
    # org-code-graph.yaml
@@ -38,7 +48,10 @@ drifted config loaders, an oversized >512KB file, binary assets. See
    ```
 
 3. **Get a working tree of the corpus** (the baselines scan files; the runner also
-   needs it for branch ground-truth):
+   needs it for branch ground-truth). For G alone, the bare mirrors `sync` created are enough:
+   link `heliora/<repo>` to `.org-code-graph/repos/github/Heliora-Labss/<repo>.git` and
+   `vireo/<repo>` to `.org-code-graph/repos/gitlab/vireo-health1/<group>/<repo>.git`.
+   The baselines need checkouts:
 
    ```bash
    git clone https://github.com/Heliora-Labss/<repo> heliora/<repo>      # x15
@@ -47,12 +60,13 @@ drifted config loaders, an oversized >512KB file, binary assets. See
 
    (Or regenerate the whole thing with the `org-fixture` toolkit — seed 42.)
 
-4. **Run the benchmark**:
+4. **Run the benchmark** from the directory holding the store (the runner's `--db` defaults to
+   `./.org-code-graph/graph`):
 
    ```bash
    export OcgBenchCORPUS=/path/to/corpus       # test-corpus layout: heliora/ vireo/
-   ~/.local/share/uv/tools/org-code-graph/bin/python bench/runner.py \
-       --bench 1,2,3 --json bench/results.json
+   ~/.local/share/uv/tools/org-code-graph/bin/python /path/to/org-code-graph/bench/runner.py \
+       --bench 1,2,3 --json results.json
    ```
 
    `--only G,B0,B1,B4,B5` selects contenders (B = baselines; B2 = provider API search is
@@ -64,11 +78,11 @@ drifted config loaders, an oversized >512KB file, binary assets. See
   near zero except on by-name queries.
 - **BENCH-2** (overlap, 10 positives + 10 negatives): G is the *only* contender —
   branch-blind baselines cannot answer (0 by construction).
-- **BENCH-3** (branch-only coverage, 25 items): G is the only non-zero; expect low
+- **BENCH-3** (branch-only coverage, 25 items, 17 applicable on the public corpus): G is the only non-zero (3/17); expect low
   absolute coverage via natural-language search (planted WIP files carry little
   embedding signal) — see `RESULTS.md` product findings.
 
-Raw reference numbers: `bench/results_b{1,2,3}.json`. Exact reproduction of the numbers
+Raw reference numbers (G measured on corpus-v3): `bench/results_b{1,2,3}.json`. Exact reproduction of the numbers
 additionally requires the same corpus *state* (branch set, including dependabot branches
 GitHub added organically since) — but the planted ground truth in `queries.yaml` is
 versioned with the corpus and stays valid.

@@ -1,10 +1,10 @@
 {
   "bench3": {
     "G": {
-      "coverage": 0.15,
+      "coverage": 0.176,
       "found": 3,
-      "total": 20,
-      "n_a": 5,
+      "total": 17,
+      "n_a": 8,
       "per": [
         {
           "repo": "heliora/edge-gateway",
@@ -52,11 +52,6 @@
           "found": false
         },
         {
-          "repo": "heliora/experiments-sandbox",
-          "branch": "feature/never-finished",
-          "found": false
-        },
-        {
           "repo": "vireo/records-service",
           "branch": "feature/consent-revision",
           "found": false
@@ -94,16 +89,6 @@
         {
           "repo": "vireo/sdk-python",
           "branch": "feature/async-client",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/etl-diagnostic",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/slow-query-lint",
           "found": false
         }
       ]
@@ -111,8 +96,8 @@
     "B0": {
       "coverage": 0.0,
       "found": 0,
-      "total": 20,
-      "n_a": 5,
+      "total": 17,
+      "n_a": 8,
       "per": [
         {
           "repo": "heliora/edge-gateway",
@@ -160,11 +145,6 @@
           "found": false
         },
         {
-          "repo": "heliora/experiments-sandbox",
-          "branch": "feature/never-finished",
-          "found": false
-        },
-        {
           "repo": "vireo/records-service",
           "branch": "feature/consent-revision",
           "found": false
@@ -202,16 +182,6 @@
         {
           "repo": "vireo/sdk-python",
           "branch": "feature/async-client",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/etl-diagnostic",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/slow-query-lint",
           "found": false
         }
       ]
@@ -219,8 +189,8 @@
     "B1": {
       "coverage": 0.0,
       "found": 0,
-      "total": 20,
-      "n_a": 5,
+      "total": 17,
+      "n_a": 8,
       "per": [
         {
           "repo": "heliora/edge-gateway",
@@ -268,11 +238,6 @@
           "found": false
         },
         {
-          "repo": "heliora/experiments-sandbox",
-          "branch": "feature/never-finished",
-          "found": false
-        },
-        {
           "repo": "vireo/records-service",
           "branch": "feature/consent-revision",
           "found": false
@@ -310,16 +275,6 @@
         {
           "repo": "vireo/sdk-python",
           "branch": "feature/async-client",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/etl-diagnostic",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/slow-query-lint",
           "found": false
         }
       ]
@@ -327,8 +282,8 @@
     "B4": {
       "coverage": 0.0,
       "found": 0,
-      "total": 20,
-      "n_a": 5,
+      "total": 17,
+      "n_a": 8,
       "per": [
         {
           "repo": "heliora/edge-gateway",
@@ -376,11 +331,6 @@
           "found": false
         },
         {
-          "repo": "heliora/experiments-sandbox",
-          "branch": "feature/never-finished",
-          "found": false
-        },
-        {
           "repo": "vireo/records-service",
           "branch": "feature/consent-revision",
           "found": false
@@ -418,16 +368,6 @@
         {
           "repo": "vireo/sdk-python",
           "branch": "feature/async-client",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/etl-diagnostic",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/slow-query-lint",
           "found": false
         }
       ]
@@ -435,8 +375,8 @@
     "B5": {
       "coverage": 0.0,
       "found": 0,
-      "total": 20,
-      "n_a": 5,
+      "total": 17,
+      "n_a": 8,
       "per": [
         {
           "repo": "heliora/edge-gateway",
@@ -484,11 +424,6 @@
           "found": false
         },
         {
-          "repo": "heliora/experiments-sandbox",
-          "branch": "feature/never-finished",
-          "found": false
-        },
-        {
           "repo": "vireo/records-service",
           "branch": "feature/consent-revision",
           "found": false
@@ -526,16 +461,6 @@
         {
           "repo": "vireo/sdk-python",
           "branch": "feature/async-client",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/etl-diagnostic",
-          "found": false
-        },
-        {
-          "repo": "vireo/internal-tools",
-          "branch": "feature/slow-query-lint",
           "found": false
         }
       ]
