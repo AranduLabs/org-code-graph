@@ -206,9 +206,13 @@ similarity:
 * **Explorable.** `org-code-graph viz` renders any view (or your own Cypher) as an interactive graph, and agents
   get read-only Cypher through the `run_cypher` MCP tool (write clauses rejected, transaction always rolled back).
 
-Call relationships are the one deliberate exception: symbols are shared by blob across branches and repos, so a
-stored `CALLS` edge would be wrong on some branches. Calls are kept as names and resolved per branch at query time
-(see [How it works](#how-it-works)).
+Call relationships are stored one level up: symbols are shared by blob across branches and repos, so a
+symbol-to-symbol `CALLS` edge would be wrong on some branches. Instead sync writes
+`(:Symbol)-[:CALLS]->(:CallName {name})` — what the source says, branch-independent — and each hop of
+`trace_calls` resolves names against one branch's definitions as a single Cypher join. Similarity is the
+same idea: sync materializes `(:Symbol)-[:SIMILAR_TO {score}]->(:Symbol)` edges (one vector-index search per
+new symbol, run by Relate), so `duplicates` and `review` read their matches from the graph instead of
+downloading embeddings into numpy.
 
 ## How it works
 
@@ -240,9 +244,10 @@ only NEW blob SHAs ──► ctags (batched) + tree-sitter calls ──► docst
   `` fetch(`${API}/courses/${id}`) `` reaches `[Route("api/[controller]")] … [HttpGet("{id}")]`. Regex heuristics:
   dynamically built URLs are missed.
 * **Calls resolved at query time:** each `Symbol` stores the plain names it calls (`calls`, from tree-sitter: `f()`,
-  `obj.m()` → `m`, `pkg.Func()` → `Func`, `new Foo()` → `Foo`; attributed to the innermost enclosing symbol).
-  Symbols are shared by blob across branches and repos, so there are no stored CALLS edges: `trace_calls` resolves
-  names against the definitions of one branch (same file first; `ambiguous` when a name is defined several times;
+  `obj.m()` → `m`, `pkg.Func()` → `Func`, `new Foo()` → `Foo`; attributed to the innermost enclosing symbol) and
+  sync writes `(:Symbol)-[:CALLS]->(:CallName {name})` edges over them. Symbols are shared by blob across branches
+  and repos, so symbol-to-symbol CALLS edges do not exist; each `trace_calls` hop resolves names against the
+  definitions of one branch as one Cypher query (same file first; `ambiguous` when a name is defined several times;
   `external` when it is not defined on the branch). Name-based, so dynamic dispatch and same-named methods of
   unrelated classes are approximations. Languages: Python, JavaScript, TypeScript/TSX, Go, Java (well covered);
   Rust, Ruby, PHP, Kotlin, C, C++, C# (best effort). Grammars come from `tree-sitter-language-pack`

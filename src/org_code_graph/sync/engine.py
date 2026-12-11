@@ -8,7 +8,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Callable
+from typing import Any, Callable
 
 from org_code_graph.db import queries
 from org_code_graph.db.client import GraphDB
@@ -36,6 +36,8 @@ _TOPIC_DIRS = {".github/workflows": "github-actions", "k8s": "kubernetes", "kube
 
 @dataclass
 class SyncReport:
+    similarity_pairs: int = 0
+    similarity_symbols: int = 0
     repos_checked: int = 0
     branches_updated: int = 0
     branches_unchanged: int = 0
@@ -78,6 +80,7 @@ class SyncEngine:
         self.max_file_bytes = max_file_bytes
         self.on_event = on_event or (lambda kind, data: None)
         self._lock = threading.Lock()  # one sync at a time (scheduler vs. trigger_sync)
+        self._similarity_symbols = 0
         self._reindex = False
         self._reindexed: set[str] = set()  # blobs already re-parsed during the current --reindex run
 
@@ -101,6 +104,8 @@ class SyncEngine:
             pruned = self.db.transaction(queries.prune_orphans)
             report.orphan_blobs_pruned = pruned["blobs"]
             report.orphan_symbols_pruned = pruned["symbols"]
+            report.similarity_pairs = self._materialize_similarity()
+            report.similarity_symbols = self._similarity_symbols
         report.duration_s = round(time.monotonic() - start, 2)
         return report
 
@@ -183,8 +188,8 @@ class SyncEngine:
 
     def _index_new_blobs(self, path: Path, entries: list[mirror.TreeEntry]) -> tuple[int, int]:
         sizes = {e.sha: e for e in entries}
-        existing = queries.existing_blob_shas(self.db, sizes)
-        new = [sha for sha in sizes if sha not in existing]
+        existing = queries.blob_sha_exists(self.db, sizes)  # the database reports what it has
+        new = [sha for sha in sizes if not existing.get(sha)]
         n_blobs, n_syms = self._index_chunks(path, new, sizes, replace=False)
         if self._reindex:
             stale = [sha for sha in sizes if sha in existing and sha not in self._reindexed]
@@ -230,6 +235,29 @@ class SyncEngine:
         from org_code_graph.git.providers.base import normalize_percentages
 
         self.db.transaction(lambda tx: queries.set_repo_languages(tx, repo.id, normalize_percentages(langs)))
+
+    def _materialize_similarity(self) -> int:
+        """Write SIMILAR_TO edges for default-branch consolidation candidates that do not have them yet.
+
+        One vector-index search per symbol, run inside Relate (``similarity_search_pairs``); edges are
+        stored once and every later duplicates/review query is a traversal. Incremental syncs only see
+        new symbols (``sim_done``), so the cost is proportional to what changed; a full ``--reindex`` of
+        a large corpus pays it once.
+        """
+        from org_code_graph import consolidate
+        rows = consolidate.similarity_candidates(self.db, with_embedding=True)
+        todo = [r for r in rows if not r.get("sim_done")]
+        self._similarity_symbols = len(todo)
+        if not todo:
+            return 0
+        pairs: list[dict[str, Any]] = []
+        for start in range(0, len(todo), 256):
+            batch = todo[start:start + 256]
+            found = queries.similarity_search_pairs(
+                self.db, [{"id": r["id"], "v": r["embedding"]} for r in batch])
+            pairs.extend(found)
+            queries.write_similarity_pairs(self.db, found, done_ids=[r["id"] for r in batch])
+        return len(pairs)
 
     def _prune_missing_repos(self, keep: set[str], report: SyncReport) -> None:
         rows = self.db.query("MATCH (r:Repository) RETURN r.id AS id")

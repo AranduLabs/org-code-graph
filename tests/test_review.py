@@ -381,8 +381,23 @@ def _consolidate(monkeypatch, rows, embeddings=None, **kw):
     from org_code_graph.db import queries
 
     monkeypatch.setattr(queries, "default_branch_symbols", lambda *a, **k: rows)
-    monkeypatch.setattr(queries, "symbol_embeddings", lambda db, ids: {i: embeddings[i] for i in ids
-                                                                       if embeddings and i in embeddings})
+
+    def fake_similar_pairs(db, ids, min_score):
+        # stands in for the sync-time SIMILAR_TO edges: pairs of embedded symbols above min_score
+        out = []
+        if embeddings:
+            have = [i for i in ids if i in embeddings]
+            for x, a in enumerate(have):
+                for b in have[x + 1:]:
+                    dot = sum(p * q for p, q in zip(embeddings[a], embeddings[b]))
+                    na = sum(p * p for p in embeddings[a]) ** 0.5
+                    nb = sum(q * q for q in embeddings[b]) ** 0.5
+                    score = (1 + dot / (na * nb)) / 2
+                    if score >= min_score:
+                        out.append({"src": a, "dst": b, "score": round(score, 4)})
+        return out
+
+    monkeypatch.setattr(queries, "similar_pairs", fake_similar_pairs)
     return consolidate.find_consolidation_candidates(_FakeApp(), min_lines=1, **kw)
 
 

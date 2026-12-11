@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING, Any
 
 from org_code_graph.db import queries
 from org_code_graph.git import mirror
-from org_code_graph.parsing.contracts import keys_match
 from org_code_graph.sync.indexer import BlobInput, parse_blobs
 
 if TYPE_CHECKING:
@@ -619,6 +618,15 @@ def _duplicates(app: App, ctx: Context, added: list[dict], vectors: dict[int, li
     # a shape shared by many symbols is boilerplate (DTO constructors, component skeletons), not a copy
     clones = {h: rows for h, rows in clones.items() if len({r["id"] for r in rows}) <= MAX_SHAPE_GROUP}
     here = ctx.repo["full_name"] if ctx.repo else None
+    # similar matches of symbols already in the graph come from their SIMILAR_TO edges (one traversal);
+    # symbols the graph does not have (a worktree's uncommitted code) and databases indexed before the
+    # edges existed fall back to one vector search per symbol
+    sim_ready = app.db.query("MATCH (:Symbol)-[:SIMILAR_TO]->() RETURN count(*) AS n")[0]["n"] > 0
+    edge_matches: dict[str, list[dict[str, Any]]] = {}
+    indexed = [e["head"]["id"] for e in added if e["head"].get("id")]
+    if sim_ready and indexed:
+        for m in queries.similar_matches(app.db, indexed, min_score):
+            edge_matches.setdefault(m.pop("sid"), []).append(m)
 
     def skip(e: dict, repo: str, path: str, qn: str, seen: set) -> bool:
         # files this diff writes (siblings of the added code, or the same change already merged) and tests
@@ -637,7 +645,15 @@ def _duplicates(app: App, ctx: Context, added: list[dict], vectors: dict[int, li
             seen.add((c["repo"], c["qualified_name"]))
             matches.append({"match": "clone", "score": 1.0, **{k: c[k] for k in ("repo", "path", "qualified_name", "kind",
                                                               "signature", "start_line", "id")}})
-        if n in vectors:
+        if s.get("id") in edge_matches:
+            for m in edge_matches[s["id"]]:
+                if skip(e, m["repo"], m["path"], m["qualified_name"], seen):
+                    continue
+                seen.add((m["repo"], m["qualified_name"]))
+                matches.append({"match": "similar", "score": m["score"], "repo": m["repo"], "path": m["path"],
+                                "qualified_name": m["qualified_name"], "kind": m["kind"],
+                                "signature": m.get("signature"), "start_line": m.get("start_line"), "id": m["id"]})
+        elif n in vectors and (not sim_ready or not s.get("id")):
             for h in queries.find_similar_implementations(app.db, vectors[n], top_k=MAX_MATCHES + 3, branches="main"):
                 if h["score"] < min_score:
                     continue
@@ -722,25 +738,25 @@ def _contracts(app: App, ctx: Context, entries: list[dict]) -> dict[str, Any]:
     changed = {p for c in ctx.changes for p in (c.old_path, c.new_path) if p}
     out: dict[str, Any] = {}
     if exposed:
-        # consumers on default branches, plus this branch's own (other branches' WIP would be noise)
-        links = [c for c in queries.endpoint_links(app.db, "CONSUMES", default_only=False)
-                 if c["is_default"] or (c["repo"] == here and c["branch"] == ctx.head_branch)]
-        by_key = _group_by_key(links)
+        # consumers on default branches, plus this branch's own (other branches' WIP would be noise);
+        # the endpoint-key matching (method compatibility, {} wildcards, base-URL suffixes) runs in
+        # Cypher over EXPOSES/CONSUMES edges and e.method/e.path — one query for all exposed keys.
+        # (The before/after set difference above stays in Python: the base side is a merge-base
+        # commit, not an indexed branch, so NOT EXISTS over branches cannot express it.)
+        branch = (here, ctx.head_branch) if ctx.head_branch else None
+        consumers_by_key = _group_by_key(queries.matching_endpoints(app.db, exposed.keys(), "CONSUMES",
+                                                                    default_only=True, branch=branch))
         rows = []
         for key, info in exposed.items():
             users, seen = [], set()
-            for ckey, group in by_key.items():
-                strength = keys_match(ckey, key)
-                if not strength:
+            for c in consumers_by_key.get(key, []):
+                if (c["repo"], c["qualified_name"]) in seen or (c["repo"] == here and c["path"] in changed):
                     continue
-                for c in group:
-                    if (c["repo"], c["qualified_name"]) in seen or (c["repo"] == here and c["path"] in changed):
-                        continue
-                    seen.add((c["repo"], c["qualified_name"]))
-                    users.append({"repo": c["repo"], "branch": None if c["is_default"] else c["branch"],
-                                  "path": c["path"], "qualified_name": c["qualified_name"],
-                                  "start_line": c["start_line"], "id": c["id"], "calls": c["key"],
-                                  **({"fuzzy": True} if strength == 1 else {})})
+                seen.add((c["repo"], c["qualified_name"]))
+                users.append({"repo": c["repo"], "branch": None if c["is_default"] else c["branch"],
+                              "path": c["path"], "qualified_name": c["qualified_name"],
+                              "start_line": c["start_line"], "id": c["id"], "calls": c["endpoint_key"],
+                              **({"fuzzy": True} if c.get("fuzzy") else {})})
             users.sort(key=lambda u: (u.get("fuzzy", False), u["repo"] == here, u["repo"], u["path"]))
             info = dict(info, consumers=users[:MAX_CALLERS_LISTED], consumer_count=len(users))
             if info["status"] == "removed" and users:
@@ -751,26 +767,21 @@ def _contracts(app: App, ctx: Context, entries: list[dict]) -> dict[str, Any]:
         rows.sort(key=lambda r: (r.get("risk") is None, r["key"]))
         out["exposed"] = rows
     if consumed_new:
-        exposers = _group_by_key(queries.endpoint_links(app.db, "EXPOSES", default_only=False))
+        has_exposers = app.db.query("MATCH (:Endpoint)<-[:EXPOSES]-(:Symbol) RETURN count(*) AS n")[0]["n"] > 0
         unmatched, matched = [], []
         for key, info in sorted(consumed_new.items()):
-            best, best_rank = None, None
-            for xkey, group in exposers.items():
-                strength = keys_match(key, xkey)
-                if not strength:
-                    continue
-                for x in group:
-                    rank = (strength, bool(x["is_default"]))
-                    if best_rank is None or rank > best_rank:
-                        best, best_rank = x, rank
+            # best exposer: exact (non-fuzzy) beats fuzzy, default branch beats not — the query joins,
+            # Python ranks the few candidates it returns
+            candidates = queries.matching_endpoints(app.db, [key], "EXPOSES", default_only=False)
+            best = max(candidates, key=lambda x: (not x.get("fuzzy"), bool(x["is_default"])), default=None)
             if best is not None:
                 matched.append(dict(info, served_by={"repo": best["repo"], "branch": best["branch"],
                                                      "path": best["path"], "qualified_name": best["qualified_name"],
-                                                     "id": best["id"], "endpoint": best["key"]}))
+                                                     "id": best["id"], "endpoint": best["endpoint_key"]}))
             else:
                 unmatched.append(info)
         out["consumed"] = matched
-        if exposers:
+        if has_exposers:
             out["consumed_unmatched"] = unmatched
         elif unmatched:
             out["consumed_unverified"] = unmatched
