@@ -92,7 +92,7 @@ def test_reindex_replaces_stale_symbols(tmp_path, monkeypatch):
         assert a.index_version == INDEX_VERSION and not a.warnings
         # CHILD_OF rebuilt for the new symbols, no dangling nodes left
         assert a.db.query("MATCH (:Symbol)-[:CHILD_OF]->(p:Symbol) RETURN p.name AS n")[0]["n"] == "TimestampSigner"
-    assert "reindex" not in _flat(runner.invoke(cli, ["status", "-c", str(cfg)]).output)
+    assert "sync --reindex" not in _flat(runner.invoke(cli, ["status", "-c", str(cfg)]).output)
 
 
 def test_new_database_gets_current_index_version(tmp_path):

@@ -38,6 +38,7 @@ _TOPIC_DIRS = {".github/workflows": "github-actions", "k8s": "kubernetes", "kube
 class SyncReport:
     similarity_pairs: int = 0
     similarity_symbols: int = 0
+    endpoint_aliases: int = 0
     repos_checked: int = 0
     branches_updated: int = 0
     branches_unchanged: int = 0
@@ -106,6 +107,7 @@ class SyncEngine:
             report.orphan_symbols_pruned = pruned["symbols"]
             report.similarity_pairs = self._materialize_similarity()
             report.similarity_symbols = self._similarity_symbols
+            report.endpoint_aliases = queries.materialize_endpoint_aliases(self.db)
         report.duration_s = round(time.monotonic() - start, 2)
         return report
 

@@ -879,7 +879,27 @@ def endpoint_links(db: GraphDB, rel: str = "EXPOSES", default_only: bool = True)
     return out
 
 
-# -- endpoint matching (keys_match expressed as Cypher over method/path properties) ----------------
+# -- endpoint matching (keys_match expressed as the graph: ALIASES edges written at sync) ---------
+def materialize_endpoint_aliases(db: GraphDB) -> int:
+    """Write ``(:Endpoint)-[:ALIASES {fuzzy}]->(:Endpoint)`` between endpoints whose keys match
+    (``keys_match``: method compatibility + ``{}`` wildcards + base-URL suffixes). Computed once per
+    sync (~0.5 s for hundreds of endpoints); every later exposer/consumer join is then a traversal.
+    ``fuzzy`` marks strength-1 matches (segment suffix, client behind a base URL)."""
+    from org_code_graph.parsing.contracts import keys_match
+    db.query("MATCH ()-[t:ALIASES]->() DELETE t")  # rebuilt in full: keys rarely change, cost ~0.5 s
+    keys = [r["key"] for r in db.query("MATCH (e:Endpoint) RETURN e.key AS key ORDER BY key")]
+    pairs = []
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            strength = keys_match(a, b)
+            if strength:
+                pairs.append({"a": a, "b": b, "fuzzy": strength == 1})
+    for chunk in _chunks(pairs, 2000):
+        db.query("UNWIND $rows AS r MATCH (a:Endpoint {key:r.a}), (b:Endpoint {key:r.b}) "
+                 "MERGE (a)-[t:ALIASES]->(b) SET t.fuzzy = r.fuzzy", {"rows": chunk})
+    return len(pairs)
+
+
 def _key_rows(keys: Iterable[str]) -> list[dict[str, str]]:
     out = []
     for key in sorted(set(k for k in keys if k)):
@@ -913,9 +933,14 @@ _ENDPOINT_MATCH = ("WITH k, e, s, c, b, r, "
 
 def matching_endpoints(db: GraphDB, keys: Iterable[str], rel: str = "CONSUMES", default_only: bool = True,
                        branch: tuple[str, str] | None = None) -> list[dict[str, Any]]:
-    """Symbols joined to the given endpoint ``keys`` through :EXPOSES: or :CONSUMES: edges, with the
-    key matching (``keys_match``: method compatibility + ``{}`` wildcards + base-URL suffixes) done in
-    Cypher over ``e.method``/``e.path`` — no Python cross-product over endpoint keys.
+    """Symbols joined to the given endpoint ``keys`` through :EXPOSES: or :CONSUMES: edges.
+
+    Keys the graph already has match through their :ALIASES: edges (``keys_match`` materialized at
+    sync: method compatibility, ``{}`` wildcards, base-URL suffixes) plus the identical key itself -
+    both pure indexed traversals. Keys the graph does not have yet (a worktree's uncommitted routes,
+    a review's diff) match through the same predicate expressed in Cypher over ``e.method``/``e.path``
+    - small sets only, which is where per-pair segment lists are affordable. No Python cross-product
+    either way.
 
     ``branch``: optional (repo_full_name, branch_name) whose links are included even when
     ``default_only`` (a feature branch's own consumers, next to all default branches)."""
@@ -925,24 +950,47 @@ def matching_endpoints(db: GraphDB, keys: Iterable[str], rel: str = "CONSUMES", 
     if not rows:
         return []
     here, head = branch if branch else (None, None)
-    q = ("UNWIND $keys AS k "
-         f"MATCH (e:Endpoint)<-[:{rel}]-(s:Symbol) "
-         "MATCH (s)<-[:DEFINES]-(:FileBlob)<-[c:CONTAINS_FILE]-(b:Branch)<-[:HAS_BRANCH]-(r:Repository) "
-         "WHERE (NOT $default_only OR b.is_default "
-         "       OR ($here IS NOT NULL AND r.full_name = $here AND b.name = $head)) "
-         + _ENDPOINT_MATCH +
-         "RETURN k.key AS key, e.key AS endpoint_key, s.id AS id, s.qualified_name AS qualified_name, "
-         "s.kind AS kind, s.start_line AS start_line, s.end_line AS end_line, "
-         "r.full_name AS repo, b.name AS branch, b.is_default AS is_default, c.path AS path, fuzzy")
+    known = {r["key"] for r in db.query("UNWIND $keys AS k MATCH (e:Endpoint {key:k}) RETURN e.key AS key",
+                                        {"keys": [r["key"] for r in rows]})}
+    site_join = (f"MATCH (e:Endpoint)<-[:{rel}]-(s:Symbol) "
+                 "MATCH (s)<-[:DEFINES]-(:FileBlob)<-[c:CONTAINS_FILE]-(b:Branch)<-[:HAS_BRANCH]-(r:Repository) "
+                 "WHERE (NOT $default_only OR b.is_default "
+                 "       OR ($here IS NOT NULL AND r.full_name = $here AND b.name = $head)) ")
     out: list[dict[str, Any]] = []
-    seen: set[tuple] = set()
-    for chunk in _chunks(rows, 200):
+
+    def run(q: str, chunk: list[dict[str, str]]) -> None:
         for r in db.query(q, {"keys": chunk, "default_only": default_only, "here": here, "head": head}):
-            k = (r["key"], r["endpoint_key"], r["id"], r["repo"], r["branch"])
-            if k not in seen:
-                seen.add(k)
-                out.append(r)
-    return out
+            out.append(r)
+
+    if known:
+        known_rows = [r for r in rows if r["key"] in known]
+        # the identical key itself (exact match), then its ALIASES edges (fuzzy flag on the edge)
+        for head_q, fuzzy in (("MATCH (e:Endpoint {key:k.key})", False),
+                              ("MATCH (:Endpoint {key:k.key})-[al:ALIASES]->(e:Endpoint)", None)):
+            fuzzy_expr = "false" if fuzzy is False else "al.fuzzy"
+            q = ("UNWIND $keys AS k " + head_q + site_join +
+                 f"RETURN k.key AS key, e.key AS endpoint_key, {fuzzy_expr} AS fuzzy, s.id AS id, "
+                 "s.qualified_name AS qualified_name, s.kind AS kind, s.start_line AS start_line, "
+                 "s.end_line AS end_line, r.full_name AS repo, b.name AS branch, b.is_default AS is_default, "
+                 "c.path AS path")
+            for chunk in _chunks(known_rows, 200):
+                run(q, chunk)
+    unknown = [r for r in rows if r["key"] not in known]
+    if unknown:
+        q = ("UNWIND $keys AS k " + site_join + _ENDPOINT_MATCH +
+             "RETURN k.key AS key, e.key AS endpoint_key, s.id AS id, s.qualified_name AS qualified_name, "
+             "s.kind AS kind, s.start_line AS start_line, s.end_line AS end_line, "
+             "r.full_name AS repo, b.name AS branch, b.is_default AS is_default, c.path AS path, fuzzy")
+        for chunk in _chunks(unknown, 32):  # segment lists are built per (key, link) pair: keep chunks small
+            run(q, chunk)
+    seen: set[tuple] = set()
+    dedup: list[dict[str, Any]] = []
+    for r in out:
+        k = (r["key"], r["endpoint_key"], r["id"], r["repo"], r["branch"])
+        if k not in seen:
+            seen.add(k)
+            dedup.append(r)
+    return dedup
 
 
 def repositories(db: GraphDB) -> list[dict[str, Any]]:

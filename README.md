@@ -137,6 +137,13 @@ contender in that table on every row, and we'll publish the benchmarks that prov
 No API keys, no paid services, no LLM calls: embeddings run locally. A `GITHUB_TOKEN` is only needed for private
 repos or to lift GitHub's anonymous rate limit (60 requests/hour).
 
+> **Where the persistent Relate store is:** the main one is the release asset
+> [`corpus-v1/org-code-graph-corpus.tgz`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v1),
+> a Relate directory store for the real corpus (31 repos, 108 branches, ~103k symbols; 534 MB, too large for git).
+> Option B below installs it. A ~150 KB toy store is also committed at
+> [`examples/demo-graph/graph/`](examples/demo-graph/) so you can open a store straight from the clone, but
+> it's only for inspection: the use case is in the corpus.
+
 ```bash
 git clone https://github.com/AranduLabs/org-code-graph.git && cd org-code-graph
 ./install.sh                     # git + Universal Ctags + uv + the CLI; ends with `org-code-graph doctor`
@@ -324,7 +331,8 @@ Environment overrides:
 
 > **Store format:** the default is a Relate *directory* store, which lets read-only CLI commands (`search`, `overlap`,
 > `status`) run while `serve`/`watch` hold the writer. A single-file `.rl` path also works but locks out every other
-> process while open.
+> process while open. To see one on disk, look at [`examples/demo-graph/graph/`](examples/demo-graph/) (toy) or
+> unpack the [`corpus-v1`](https://github.com/AranduLabs/org-code-graph/releases/tag/corpus-v1) archive (`graph/`).
 
 ## CLI
 
@@ -566,6 +574,7 @@ src/org_code_graph/
 └── mcp/render.py          # terse text rendering of tool results
 tests/                     # one suite per phase + temp multi-branch git repo fixture
 scripts/make_demo.py       # demo organization generator
+examples/demo-graph/       # committed toy Relate store (the real one is the corpus-v1 release)
 scripts/benchmark_tokens.py  # tokens + retrieval quality on your indexed org
 install.sh                 # macOS/Linux installer
 ```
