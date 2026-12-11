@@ -1,11 +1,22 @@
 # org-code-graph
 
-**The tool that catches two engineers building the same feature on different branches, in different repos, before anyone wastes a week.** Multi-repo, multi-branch code intelligence for developers (CLI) and AI coding agents (MCP), built on [Relate](https://relatedb.ai/).
+**Before your AI agent writes another line, it should check whether a colleague already wrote it.**
+Shared memory for AI coding agents (and their humans) across every repo and every branch — built on
+[Relate](https://relatedb.ai/), proven with real benchmarks.
+
+---
+
+AI coding agents are the biggest productivity leap in a decade. They're also the biggest **waste
+accelerator** nobody's talking about. Every agent operates in a silo — one repo, one branch. It
+can't see that Marta pushed the same feature yesterday, or that Lucas is working on it right now.
+The result isn't just duplicate code — it's duplicate tokens, duplicate review time, duplicate
+bugs. Your agent is burning your API budget writing code that already exists.
 
 Marta pushes `DeviceHealthScoringPolicy` on `feature/fleet-alerts` of `control-api`. The next day Lucas starts the
 same policy, same class name, in `device-simulator` — a repo Marta has never cloned. Nobody notices until code
 review. Her AI agent doesn't notice either: it sees one repo, one checked-out branch, and would happily write a
-third copy. `grep`, ctags and every provider code search are just as blind — they only index the default branch.
+third copy. `grep`, ctags, GitHub search, Sourcegraph — every code intelligence tool is just as blind. They only
+index the default branch.
 
 `org-code-graph overlap "score device health against a threshold"` answers in ~2 s:
 
@@ -14,11 +25,26 @@ third copy. `grep`, ctags and every provider code search are just as blind — t
 0.913  DeviceHealthScoringPolicy.applies  · device-simulator  branch feature/fleet-scenarios  new · Lucas Bergmann
 ```
 
-Three things have to be true for that answer to exist, and each is only practical because Relate is an **embedded**
-database: you must index **all active branches** of **every repo** (108 of them in the demo corpus — no server, no
-per-branch cost, one local directory), you must make branch-only work reachable from a graph (not a full-text dump),
-and one query must mix vector search with graph traversal to say *"similar, but not on `main`"*. That chain —
-social collision → all-branches index → embedded graph — is the project.
+Two people, two repos, two unmerged branches, the same feature. Found before anyone wastes a week.
+
+### Why nobody has solved this — and how Relate makes it possible
+
+The reason is architectural. Every code intelligence tool indexes only the default branch. But the
+code that matters — the code being written *right now* — lives on unmerged branches. To see it,
+you need three things, and each is only practical because Relate is an **embedded** database:
+
+1. **Index all active branches of every repo** — 108 branches across 31 repos (GitHub + GitLab)
+   in the demo corpus. No server, no per-branch cost, one local directory. Relate's embedded
+   architecture makes this zero-infrastructure.
+
+2. **Content-address every file.** `(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob {sha})` means
+   a file unchanged across 40 branches is one node, parsed and embedded once. Re-syncs only touch
+   blobs that are new to the graph. Without this, indexing every branch would be 40× the work.
+
+3. **Mix vector search with graph traversal in one Cypher query.** `overlap` finds semantically
+   similar symbols, then the graph filters to only those *not on the default branch*. That's a
+   single query mixing embeddings with graph patterns — only possible because Relate keeps
+   vectors, full-text, and the graph in one embedded store.
 
 And the graph keeps paying after the catch: review diffs as **symbols instead of lines** (`review`), spot
 consolidation candidates across repos (`duplicates --cross-repo`: one config loader copied into 30 repos), trace
@@ -44,7 +70,12 @@ tree, what it uses and who uses it (`trace_calls`). Measure the savings on your 
 
 **Who it's for:** Marta and Lucas — engineers in organizations with many repositories and long-lived feature branches —
 and the AI coding agents working next to them. Today both only see the one repository they have open, at the branch
-that is checked out.
+that is checked out. org-code-graph gives them shared memory: one graph, every branch, every repo.
+
+**The underdog close:** Two developers, evenings and weekends, one week — already at parity or better with two
+purpose-built competitors, with an architectural moat no checked-out-tree indexer can cross. Given a couple of
+months to really learn Relate — query plans, per-language embeddings, the exact-name pre-filter — we intend to
+take the last row too, and publish the benchmarks that prove it.
 
 ## At a glance
 
@@ -556,7 +587,18 @@ Implementation notes and the validation of the original plan against relate-db 1
 
 ## Built with
 
-**Relate capabilities** (`relate-db` 1.5.0, embedded Python API): property graph with uniqueness constraints and
+**Relate is the reason this project exists.** Three capabilities make the all-branches architecture practical,
+and each is only possible because Relate is embedded:
+
+1. **Content-addressed file blobs** — `(:Branch)-[:CONTAINS_FILE {path}]->(:FileBlob {sha})`. A file unchanged
+   across 40 branches is one node, parsed and embedded once. Without this, indexing every branch would be 40× the
+   work — impractical without a server.
+2. **Vector + graph in one Cypher query** — `overlap` finds semantically similar symbols, then the graph filters
+   to only those *not on the default branch*. That's a single query mixing embeddings with graph patterns.
+3. **Zero infrastructure** — one local directory, no server, no API keys, no signup. Judges can clone, install,
+   and run the full corpus on their laptop.
+
+**Relate capabilities used** (`relate-db` 1.5.0, embedded Python API): property graph with uniqueness constraints and
 range indexes; vector index + `SEARCH … IN (VECTOR INDEX …) SCORE AS score` combined with graph patterns,
 `EXISTS {}` subqueries and aggregations in a single Cypher query; full-text index (`symbol_text`); transactions
 (atomic blob batches and branch updates, always-rolled-back reads for `run_cypher`); directory store with concurrent read-only
