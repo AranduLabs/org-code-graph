@@ -1,0 +1,8 @@
+# Config for the committed toy store (paths are relative to this file). See README.md.
+# Read commands work as is; `sync` needs the toy repos (python3 scripts/make_demo.py).
+database: {path: graph}
+cache_dir: .org-code-graph
+sources:
+  - provider: local
+    org: acme
+    repos: [repos/payments, repos/web, repos/billing-worker]

@@ -1,0 +1,13 @@
+CREATE RANGE INDEX `symbol_body` FOR (n:`Symbol`) ON (n.`body_hash`);
+CREATE VECTOR INDEX `symbol_embedding` FOR (n:`Symbol`) ON (n.`embedding`) OPTIONS {indexConfig: {`vector.default_search_expansion_factor`: 3.0,`vector.dimensions`: 384,`vector.hnsw.ef_construction`: 100,`vector.hnsw.m`: 16,`vector.quantization.type`: 'BINARY',`vector.similarity_function`: 'COSINE'}};
+CREATE RANGE INDEX `symbol_name` FOR (n:`Symbol`) ON (n.`name`);
+CREATE RANGE INDEX `symbol_shape` FOR (n:`Symbol`) ON (n.`shape_hash`);
+CREATE FULLTEXT INDEX `symbol_text` FOR (n:`Symbol`) ON EACH [n.`name`, n.`description`] OPTIONS {indexConfig: {`fulltext.analyzer`: 'standard-no-stop-words',`fulltext.eventually_consistent`: false}};
+CREATE CONSTRAINT `blob_sha` FOR (n:`FileBlob`) REQUIRE (n.`sha`) IS UNIQUE;
+CREATE CONSTRAINT `branch_id` FOR (n:`Branch`) REQUIRE (n.`id`) IS UNIQUE;
+CREATE CONSTRAINT `endpoint_key` FOR (n:`Endpoint`) REQUIRE (n.`key`) IS UNIQUE;
+CREATE CONSTRAINT `language_name` FOR (n:`ProgrammingLanguage`) REQUIRE (n.`name`) IS UNIQUE;
+CREATE CONSTRAINT `org_id` FOR (n:`Organization`) REQUIRE (n.`id`) IS UNIQUE;
+CREATE CONSTRAINT `repo_id` FOR (n:`Repository`) REQUIRE (n.`id`) IS UNIQUE;
+CREATE CONSTRAINT `symbol_id` FOR (n:`Symbol`) REQUIRE (n.`id`) IS UNIQUE;
+CREATE CONSTRAINT `topic_name` FOR (n:`Topic`) REQUIRE (n.`name`) IS UNIQUE;

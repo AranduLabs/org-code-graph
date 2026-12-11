@@ -1,0 +1,408 @@
+{
+  "format_version": 5,
+  "next_node_id": 48,
+  "next_rel_id": 75,
+  "checkpoint_lsn": 45,
+  "commit_ts": 45,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-de5e8a59e5907cafb25d1862ba883e20.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 48,
+      "bytes": 115639
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-60b87e55c56c6979be32de938d5f908b.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 75,
+      "bytes": 2607
+    }
+  ],
+  "bytes_per_node": 2409.1458333333335,
+  "bytes_per_rel": 34.76,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "blob_sha",
+      "label": "FileBlob",
+      "property": "sha#RANGE#blob_sha"
+    },
+    {
+      "name": "branch_id",
+      "label": "Branch",
+      "property": "id#RANGE#branch_id"
+    },
+    {
+      "name": "endpoint_key",
+      "label": "Endpoint",
+      "property": "key#RANGE#endpoint_key"
+    },
+    {
+      "name": "language_name",
+      "label": "ProgrammingLanguage",
+      "property": "name#RANGE#language_name"
+    },
+    {
+      "name": "org_id",
+      "label": "Organization",
+      "property": "id#RANGE#org_id"
+    },
+    {
+      "name": "repo_id",
+      "label": "Repository",
+      "property": "id#RANGE#repo_id"
+    },
+    {
+      "name": "symbol_body",
+      "label": "Symbol",
+      "property": "body_hash"
+    },
+    {
+      "name": "symbol_embedding",
+      "label": "Symbol",
+      "property": "embedding#VECTOR#symbol_embedding"
+    },
+    {
+      "name": "symbol_id",
+      "label": "Symbol",
+      "property": "id#RANGE#symbol_id"
+    },
+    {
+      "name": "symbol_name",
+      "label": "Symbol",
+      "property": "name"
+    },
+    {
+      "name": "symbol_shape",
+      "label": "Symbol",
+      "property": "shape_hash"
+    },
+    {
+      "name": "symbol_text",
+      "label": "Symbol",
+      "property": "name,description#FULLTEXT#symbol_text"
+    },
+    {
+      "name": "topic_name",
+      "label": "Topic",
+      "property": "name#RANGE#topic_name"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "blob_sha",
+      "relationship": false,
+      "label": "FileBlob",
+      "properties": [
+        "sha"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "branch_id",
+      "relationship": false,
+      "label": "Branch",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "endpoint_key",
+      "relationship": false,
+      "label": "Endpoint",
+      "properties": [
+        "key"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "language_name",
+      "relationship": false,
+      "label": "ProgrammingLanguage",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "org_id",
+      "relationship": false,
+      "label": "Organization",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "repo_id",
+      "relationship": false,
+      "label": "Repository",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "symbol_id",
+      "relationship": false,
+      "label": "Symbol",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "topic_name",
+      "relationship": false,
+      "label": "Topic",
+      "properties": [
+        "name"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "blob_sha": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "FileBlob"
+        ],
+        "properties": [
+          "sha"
+        ],
+        "with_properties": []
+      },
+      "branch_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Branch"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "endpoint_key": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Endpoint"
+        ],
+        "properties": [
+          "key"
+        ],
+        "with_properties": []
+      },
+      "language_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "ProgrammingLanguage"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "org_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Organization"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "repo_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Repository"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "symbol_body": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "body_hash"
+        ],
+        "with_properties": []
+      },
+      "symbol_embedding": {
+        "kind": "Vector",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "embedding"
+        ],
+        "with_properties": []
+      },
+      "symbol_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      },
+      "symbol_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "symbol_shape": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "shape_hash"
+        ],
+        "with_properties": []
+      },
+      "symbol_text": {
+        "kind": "Fulltext",
+        "relationship": false,
+        "labels": [
+          "Symbol"
+        ],
+        "properties": [
+          "name",
+          "description"
+        ],
+        "with_properties": []
+      },
+      "topic_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Topic"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "blob_sha": {},
+      "branch_id": {},
+      "endpoint_key": {},
+      "language_name": {},
+      "org_id": {},
+      "repo_id": {},
+      "symbol_body": {},
+      "symbol_embedding": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "vector.default_search_expansion_factor": {
+              "t": "float",
+              "v": 3.0
+            },
+            "vector.dimensions": {
+              "t": "int",
+              "v": 384
+            },
+            "vector.hnsw.ef_construction": {
+              "t": "int",
+              "v": 100
+            },
+            "vector.hnsw.m": {
+              "t": "int",
+              "v": 16
+            },
+            "vector.quantization.type": {
+              "t": "string",
+              "v": "BINARY"
+            },
+            "vector.similarity_function": {
+              "t": "string",
+              "v": "COSINE"
+            }
+          }
+        }
+      },
+      "symbol_id": {},
+      "symbol_name": {},
+      "symbol_shape": {},
+      "symbol_text": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "fulltext.analyzer": {
+              "t": "string",
+              "v": "standard-no-stop-words"
+            },
+            "fulltext.eventually_consistent": {
+              "t": "bool",
+              "v": false
+            }
+          }
+        }
+      },
+      "topic_name": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}
