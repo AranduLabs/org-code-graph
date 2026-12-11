@@ -675,27 +675,32 @@ def branch_caller_candidates(db: GraphDB, branch_id: str, rows: list[dict[str, A
         has_call_edges = db.query("MATCH (:Symbol)-[:CALLS]->(:CallName) RETURN count(*) AS n")[0]["n"] > 0
     match = ("MATCH (caller:Symbol)-[:CALLS]->(cn:CallName {name: row.name}) " if has_call_edges else
              "MATCH (caller:Symbol) WHERE row.name IN caller.calls ")
-    q = ("UNWIND $rows AS row " + match +
+    # ndefs: the branch's callable definitions of the name, once per frontier row (not per caller).
+    # local_ids: callable definitions with that name in the caller's own file - the call resolves there.
+    # The blob and its definitions are matched in two clauses: in one pattern Cypher would not reuse the
+    # caller's own DEFINES relationship, so a caller that is itself the only local definition was missed.
+    q = ("UNWIND $rows AS row "
+         "CALL { WITH row "
+         "  MATCH (:Branch {id:$b})-[:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(d:Symbol {name: row.name}) "
+         "  WHERE NOT d.kind IN $nc RETURN count(DISTINCT d.id) AS ndefs } " + match +
          "MATCH (:Branch {id:$b})-[c:CONTAINS_FILE]->(:FileBlob)-[:DEFINES]->(caller) "
          "WHERE NOT caller.kind IN $nc "
-         "WITH row, caller, min(c.path) AS path "
-         "OPTIONAL MATCH (caller)<-[:DEFINES]-(:FileBlob)-[:DEFINES]->(loc:Symbol {name: row.name}) "
-         "WITH row, caller, path, collect(DISTINCT loc.id) AS local_ids "
-         "WITH row, caller, path, local_ids, "
-         "     size([i IN [(d:Symbol {name: row.name})<-[:DEFINES]-(:FileBlob)<-[cc:CONTAINS_FILE]-(bb:Branch {id:$b}) | d.id] WHERE true]) AS ndefs "
-         "WITH row, caller, path, local_ids, ndefs, "
-         "     (size(local_ids) = 0 OR row.id IN local_ids) AS keep "
-         "WHERE keep "
+         "WITH row, ndefs, caller, min(c.path) AS path "
+         "OPTIONAL MATCH (caller)<-[:DEFINES]-(fb:FileBlob) "
+         "OPTIONAL MATCH (fb)-[:DEFINES]->(loc:Symbol {name: row.name}) WHERE NOT loc.kind IN $nc "
+         "WITH row, ndefs, caller, path, collect(DISTINCT loc.id) AS local_ids "
+         "WHERE size(local_ids) = 0 OR row.id IN local_ids "
          "RETURN row.id AS rid, row.name AS name, ndefs, "
          "collect({id: caller.id, name: caller.name, qualified_name: caller.qualified_name, kind: caller.kind, "
          "path: path, start_line: caller.start_line, end_line: caller.end_line, calls: caller.calls, "
-         "local: size(local_ids) > 0}) AS callers")
+         "nlocal: size(local_ids)}) AS callers")
     out: dict[str, list[dict[str, Any]]] = {}
     for chunk in _chunks(rows, 200):
         for r in db.query(q, {"rows": chunk, "b": branch_id, "nc": list(_NOT_CALLABLE)}):
             for caller in r["callers"]:
                 caller["hits"] = [r["name"]]
-                caller["ambiguous"] = r["ndefs"] if not caller.pop("local") else None
+                # same as _resolve: the same file's definitions when it has any, else the branch's
+                caller["ambiguous"] = caller.pop("nlocal") or r["ndefs"]
             out.setdefault(r["rid"], []).extend(r["callers"])
     return out
 

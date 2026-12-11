@@ -373,3 +373,23 @@ def test_endpoint_aliases_match_in_both_directions(app):
         assert [(r["endpoint_key"], r["qualified_name"], r["fuzzy"]) for r in consumers] == [(con, "save", True)]
         exposers = queries.matching_endpoints(app.db, [con], "EXPOSES")
         assert [(r["endpoint_key"], r["qualified_name"]) for r in exposers] == [(exp, "helper")]
+
+
+def test_callers_skip_a_caller_that_is_its_own_files_definition(tmp_path):
+    # wrapper.save calls save(): its own file defines `save` (itself), so the call does not resolve to store.save
+    repo = TempRepo(tmp_path / "repos" / "kv")
+    repo.commit({"kv/store.py": "def save(v):\n    return v\n",
+                 "kv/wrapper.py": "from kv import store\n\n\ndef save(v):\n    return store.save(v)\n",
+                 "kv/api.py": "from kv.store import save\n\n\ndef put(v):\n    return save(v)\n"}, "init")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"database: {{path: data/graph}}\ncache_dir: data/cache\nembeddings: {{backend: hash}}\n"
+                   f"sources:\n  - provider: local\n    repos: [{repo.url}]\n")
+    assert runner.invoke(cli, ["sync", "-c", str(cfg)]).exit_code == 0
+    a = open_app(load_config(cfg))
+    try:
+        sid = queries.find_symbol_id(a.db, "kv", "kv/store.py", "save")
+        callers = a.trace_calls(sid, direction="callers")["root"]["callers"]
+        # put is the only caller; the call is ambiguous between the branch's two `save` definitions
+        assert [(c["qualified_name"], c.get("ambiguous")) for c in callers] == [("put", 2)]
+    finally:
+        a.close()
